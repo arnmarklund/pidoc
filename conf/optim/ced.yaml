@@ -5,6 +5,7 @@ wnuc: 0
 loss_fn:
   - mse
 loss_weight: 0.75
+dropout_rate : 0.1
 metrics:
   - coeff_determination
   - mass_coeff_determination

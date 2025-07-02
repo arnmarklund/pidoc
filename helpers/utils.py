@@ -2,7 +2,7 @@ import os
 import numpy as np
 
 from tensorflow.keras.utils import Sequence
-
+from omegaconf import OmegaConf
 from scipy.ndimage import gaussian_filter
 
 import scipy.integrate as integrate
@@ -27,7 +27,7 @@ def create_dir(dir_path):
         os.makedirs(dir_path)
     return
 
-def load_complementary_data(data_dir, filter1, filter2):
+def load_complementary_data(data_dir, filters, split):
 
     back                = np.load(os.path.join(data_dir, 'Backgrounds.npy')) #HST PHAT backgrounds
             
@@ -35,11 +35,25 @@ def load_complementary_data(data_dir, filter1, filter2):
     
     track               = np.loadtxt(os.path.join(data_dir, 'tracker.dat')) #File is not limited to filter1 and filter2
 
+    
     train_back_indices  = np.loadtxt(os.path.join(data_dir,'dataset/indices_train_back.dat')).astype(np.int64) #Defined in NewDataset/dataset/tests.ipynb
+    
     val_back_indices    = np.loadtxt(os.path.join(data_dir,'dataset/indices_val_back.dat')).astype(np.int64)
+    
     test_back_indices   = np.loadtxt(os.path.join(data_dir,'dataset/indices_test_back.dat')).astype(np.int64)
     
-    return back[...,[inds[filter1.upper()], inds[filter2.upper()]]], trans, track, (train_back_indices, val_back_indices, test_back_indices)
+    if split is None:
+        indices = (train_back_indices, val_back_indices, test_back_indices)
+    elif split.lower() == 'train':
+        indices = train_back_indices
+    elif split.lower() == 'val':
+        indices = val_back_indices
+    elif split.lower() == 'test':
+        indices = test_back_indices
+
+    get_inds = [inds[f.upper()] for f in filters]
+
+    return back[...,get_inds], trans, track, indices
 
 
 
@@ -184,4 +198,6 @@ def hist2d_it(col, mag, CMDbins, N = 64):
         hists2d[i,...,2] = mag_coords
         
     return hists2d
-    
+
+def model_setup(cfg, verbose = True):
+    print(OmegaConf.to_yaml(cfg))

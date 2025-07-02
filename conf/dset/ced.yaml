@@ -1,0 +1,21 @@
+    
+#Always end with a /
+data_dir      : ../data/inputs/
+version       : CED_1
+
+filters       :
+  - F475W
+  - F814W
+
+
+nstart        : 0     
+epochs        : 150
+batch_size    : 16
+chunk_size    : ${batch_size}
+
+#If not set, we use all available images
+n_train_set   : 
+n_val_set     : 
+
+subresolution : 300
+cmdresolution : 64

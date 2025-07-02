@@ -196,7 +196,7 @@ def CNN_CMD(input_CMDs, dp = 10**(-2.5)):
 
     return out
 
-def network_CNN(subresolution, dp=10.0 ** (-2.5)):
+def network_CNN(subresolution, dp=10.0 ** (-2.5), ver = 1):
     return
 
 def network_CNN_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
@@ -230,7 +230,7 @@ def network_CNN_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
 
 
 
-def network_CED(subresolution, dp=10.0 ** (-2.5)):
+def network_CED(subresolution, dp=10.0 ** (-2.5), ver = 1):
     return
 
 def network_CED_CMD(subresolution, cmdresolution, dp=10.0 ** (-2.5), ver = 1):

@@ -9,15 +9,7 @@ defaults:
   - override hydra/job_logging: disabled
 
 # Optional global parameters
-training:
-  nstart        : 0     
-  epochs        : 20
-  batch_size    : 16
-  chunk_size    : ${training.batch_size}
-  n_train_set   : 25000
-  n_val_set     : 10000
 
-  data_dir      : "/home2020/home/observatoire/marklund/pidoc/NewDataset/"
-  out_dir       : "../data/outputs/CED/"
-
-  model_folder  : 'CED1.0.0' 
+out_dir       : ../data/outputs/CED/
+out_mod       : CED1.0.0 
+resume_model  :

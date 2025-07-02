@@ -1,11 +1,13 @@
 import os
+os.environ["KERAS_BACKEND"] = "tensorflow"
 
 import numpy as np
 
+import tensorflow as tf
 from tensorflow.keras.utils import Sequence
 from scipy.ndimage import gaussian_filter
 
-from .utils import noise_the_GC, load_data_chunk, hist2d_it
+from .utils import noise_the_GC, load_data_chunk, hist2d_it, load_complementary_data
 
 
 # Useful Constants
@@ -27,9 +29,8 @@ inds = {'F336W' : 0,
 
 
 class DataGenerator(Sequence):
-    def __init__(self, path, indices, batch_size, chunk_size, split, back,
-                filter1, filter2, filter3, trans, phot, back_indices, 
-                subresolution = 300, cmdresolution = 64, version = 'ced'):
+    def __init__(self, path, n_samples, batch_size, chunk_size, split, filters, 
+                 subresolution = 300, cmdresolution = 64, version = 'ced'):
         
         #
         self.random_threshold = 0.05       #For switching noised cluster images to clean or no clusters
@@ -37,21 +38,33 @@ class DataGenerator(Sequence):
         self.version        = version.upper()
 
         self.path           = path
-        self.indices        = indices       #Indices for mock images
+        self.indices        = np.arange(n_samples)       #Indices for mock images
         self.batch_size     = batch_size
         self.chunk_size     = chunk_size
 
-        self.filter1        = filter1.upper()
-        self.filter2        = filter2.upper()
+        self.filters        = [f.upper() for f in filters]
+        self.filter1        = self.filters[0]
+        self.filter2        = self.filters[1]
 
-        if filter3 is not None:
-            self.filter3    = filter3.upper()
-            self.filters    = [self.filter1, self.filter2, self.filter3]    
+        if len(self.filters) == 3:
+            self.filter3    = self.filters[2]
         else:
-            self.filter3    = filter3
-            self.filters    = [self.filter1, self.filter2]
+            self.filter3    = None
 
 
+        back, trans, track, back_indices = load_complementary_data(self.path,
+                                                                   self.filters, 
+                                                                   split)
+
+
+        bins = track[:,1] #boundary indices between different bricks (and hence the different PHOTFLAMS)
+        interval_indices  = np.digitize(back_indices, bins, right=False) - 1
+
+        # Map the interval indices to the corresponding photflams values | same length as indices now
+        self.phot = track[:,[inds[f]+3 for f in self.filters]][interval_indices]
+        
+        self.back           = back
+        self.trans          = trans
         self.split          = split
         self.back_indices   = back_indices  #Indices for backgrounds
         self.subresolution  = subresolution
@@ -60,15 +73,15 @@ class DataGenerator(Sequence):
         standardise     = np.load(self.path+'standardising.npy')
         
         print('Stds images ',standardise)
-        self.lum_stds1  = standardise[inds[filter1.upper()]]
-        self.lum_stds2  = standardise[inds[filter2.upper()]]
+        self.lum_stds1  = standardise[inds[self.filter1.upper()]]
+        self.lum_stds2  = standardise[inds[self.filter2.upper()]]
 
-        self.mag_stds1  = standardise[inds[filter1.upper()]+7]
-        self.mag_stds2  = standardise[inds[filter2.upper()]+7]
+        self.mag_stds1  = standardise[inds[self.filter1.upper()]+7]
+        self.mag_stds2  = standardise[inds[self.filter2.upper()]+7]
 
-        if filter3 is not None:
-            self.lum_stds3  = standardise[inds[filter3.upper()]]
-            self.mag_stds3  = standardise[inds[filter3.upper()]+7]
+        if self.filter3 is not None:
+            self.lum_stds3  = standardise[inds[self.filter3.upper()]]
+            self.mag_stds3  = standardise[inds[self.filter3.upper()]+7]
 
         if 'CNN' in self.version.upper():
             standard_info   = np.load(self.path+'standardising_dage.npy')
@@ -120,22 +133,23 @@ class DataGenerator(Sequence):
                 else:
                     raise Warning('bro...')
 
-        self.back, self.trans, self.phot = back, trans, phot
+
         self.reset()
 
 
-    def reset(self):
-        # Reset any stored variables or flags that could be causing data leakage
+    def on_epoch_end(self):
         self.current_chunk_data = None  
         self.current_chunk_start = 0    
-
-        # Shuffle indices to randomize order each epoch
         if self.split != 'test':
-            self.on_epoch_end()
-
-    def on_epoch_end(self):
-        np.random.shuffle(self.indices)
+            np.random.shuffle(self.indices)
         #np.random.shuffle(self.back_indices) #for backgrounds also?
+
+    def __call__(self):
+        for i in range(self.__len__()):
+            yield self.__getitem__(i)
+
+            if i == self.__len__() - 1:
+                self.on_epoch_end()
 
     def __len__(self):
         return int(len(self.indices) / self.batch_size) 
@@ -289,6 +303,9 @@ class DataGenerator(Sequence):
         #Flux + Colour | OBS: needs to be a tuple for tf.TensorSpec
 
         #For CNN, needs another boolean than filter3, maybe we just want 2 CMDs? Actually same for CED
+        #maybe in self.version we can add 1CMD, 2CMD, 3CMD or something?
+
+
 
         if 'CNN' in self.version:
 
@@ -350,7 +367,6 @@ class DataGenerator(Sequence):
         return x_set, y_set
 
 
-
     def load_next_chunk(self, index):
         self.current_chunk_start = (index * self.batch_size) // self.chunk_size * self.chunk_size
         self.end_index = min(self.current_chunk_start + self.chunk_size, len(self.indices))
@@ -361,5 +377,103 @@ class DataGenerator(Sequence):
                                                     self.path, self.split, len(self.indices),
                                                     self.filter1, self.filter2, self.subresolution,
                                                     self.version)
+
+
+
+def build_sampler(cfg_dset, ngpus = 1):
+
+    data_dir        = cfg_dset["data_dir"]
+    filters         = cfg_dset["filters"]
+    n_train_set     = cfg_dset["n_train_set"]
+    n_val_set       = cfg_dset["n_val_set"]
+    batch_size      = cfg_dset["batch_size"]
+    chunk_size      = cfg_dset["chunk_size"]
+    subresolution   = cfg_dset["subresolution"]
+    cmdresolution   = cfg_dset["cmdresolution"]
+    version         = cfg_dset["version"]
+
+    Ntrain, Nval, _ = np.loadtxt(data_dir + 'dataset/data_lengths.txt').astype(np.int64)
+    
+    if n_train_set is None:
+        n_train = Ntrain
+    else:
+        n_train = min(Ntrain, n_train_set)
+
+    if n_val_set is None:
+        n_val = Nval
+    else:
+        n_val = min(Nval, n_val_set)
+
+    batch_size_tot = ngpus * batch_size
+    chunk_size_tot = ngpus * chunk_size
+
+    train_generator = DataGenerator(
+        data_dir,
+        n_train,
+        batch_size_tot,
+        chunk_size_tot,
+        "train",
+        filters,
+        subresolution,
+        cmdresolution,
+        version
+    )
+
+    val_generator = DataGenerator(
+        data_dir,
+        n_val,
+        batch_size_tot,
+        chunk_size_tot,
+        "val",
+        filters,
+        subresolution,
+        cmdresolution,
+        version
+    )
+
+
+    #Update these based on the different versions we have!
+
+    if 'CNN' in version.upper():
+
+        # Define the output signature
+        output_signature = (
+            (
+                tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
+                tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32)   # cols
+            ),
+                tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
+                            )
+    elif 'CED' in version.upper():
+        # Define the output signature
+        out_sig = (
+            (
+                tf.TensorSpec(
+                    shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32
+                ),  # CMDs1
+                tf.TensorSpec(
+                    shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32
+                ),  # CMDs2
+                tf.TensorSpec(
+                    shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32
+                ),  # CMDs3
+            ),
+            tf.TensorSpec(
+                shape=(None, 2), dtype=tf.float32
+            ),  # {"Out": tf.TensorSpec(shape=(None,2), dtype=tf.float32)}
+        )
+
+    # Create the dataset
+    train_sampler = tf.data.Dataset.from_generator(
+        train_generator, output_signature=out_sig
+    )
+
+    val_sampler = tf.data.Dataset.from_generator(
+        val_generator, output_signature=out_sig
+    )
+
+    return train_sampler, val_sampler
+
+
 
 # EOF

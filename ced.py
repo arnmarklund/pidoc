@@ -1,33 +1,136 @@
 # CONVOLUTIONAL ENCODER-DECODER, one input
 # -*- coding: utf-8 -*-
+import os
+os.environ["KERAS_BACKEND"] = "tensorflow"
 
 import numpy as np
 
 import tensorflow as tf
 import tensorflow.keras as K
-
+import time
 import hydra
 from omegaconf import DictConfig
 
+from helpers.generator import build_sampler, vega, mags, inds
+
+import helpers.models as models
+import helpers.utils as utils
+
+@hydra.main(config_path="conf", config_name="ced", version_base=None)
+
+def train(cfg: DictConfig, verbose = True):
+    
+    """ In the cfg tree, the following should be specified
+    
+    NEED TO DIVIDE INTO dset, optim and model!!!!!!!!!!!!!
 
 
-def train(data_dir, 
-          out_dir, 
-          filters, 
-          n_train_set, 
-          n_val_set,
-          loss_weight, 
-          batch_size, 
-          chunk_size, 
-          lr, 
-          nepoch, 
-          nstart, 
-          stepsaving, 
-          subresolution, 
-          cmdresolution,
-          version):
+    data_dir      : str, 
+        out_dir       : str, 
+        filters       : tuple, 
+        n_train_set   : int, 
+        n_val_set     : int,
+        loss_weight   : float, 
+        batch_size    : int, 
+        chunk_size    : int,    
+        lr            : float, 
+        nepochs       : int, 
+        nstart        : int, 
+        stepsaving    : int, 
+        subresolution : int, 
+          
+    cmdresolution   : 64, 128, 256
+    version         : needs to specify either 'cnn' or 'ced' and optionally 'cmd'
     
+    """
+
+    utils.model_setup(cfg, cfg.verbose)
+
+    out_dir = os.path.join(cfg.out_dir, cfg.out_mod)
+    utils.create_dir(out_dir)
+
+    cfg_dset    = cfg["dset"]
+    cfg_model   = cfg["model"]
+    cfg_optim   = cfg["optim"]
+
+    if 'CED' not in cfg_dset.version:
+        raise ValueError('Please specify CED in version')
+
+
+    #Dynamical calling from the .yaml scripts
+    #from pidoc.helpers import metrics
+    #
+    #for metric_name in cfg.optim.opt.metrics:
+    #    fn = getattr(metrics, metric_name)
+    #    result = fn(y_true, y_pred)
+
+    #Load from json or set up for first time
+    if cfg.resume_model is None:
+        CED_model = getattr(models, cfg_model.model)
+        
+        model = CED_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
+        
+        model.summary()
+        with open(os.path.join(out_dir, "model.json"), "w") as json_file:
+            json_file.write(model.to_json())
+
+    else:
+        # Load model from its json config
+        json_file = open(os.path.join(out_dir, "model.json"), "r")
+        loaded_model_json = json_file.read()
+        json_file.close()
+        model = K.models.model_from_json(loaded_model_json)
+
+
+    #Continue from CED_HST line 100!
+
     
+
+
+
+    start_time = time.time()
+        
+    # Initialize the paralell GPU strategy
+    strategy = tf.distribute.MirroredStrategy()
+    ngpus = strategy.num_replicas_in_sync
+    print("Number of devices: {}".format(ngpus))
+    
+    with strategy.scope():
+    
+        # Load the data
+    
+        train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
+
+
+
+
+
+
+
+        # Fit
+        model.fit(
+            train_sampler,
+            epochs=cfg_optim["max_epochs"],
+            verbose=cfg["verbose"],
+            callbacks=[
+                last_model_callback,
+                best_model_callback,
+                csv_logger,
+                es_callback,
+            ],
+            shuffle=True,
+            validation_data=val_sampler,
+            initial_epoch=initial_epoch,
+        )
+
+
+
+
+
+
+
+    end_time = time.time()
+    print()
     return None
 
 
@@ -37,8 +140,12 @@ def train(data_dir,
 
 
 
-@hydra.main(config_path="conf", config_name="ced", version_base=None)
-def main(cfg: DictConfig):
+
+def main(cfg: DictConfig, verbose = True):
+
+    #Print yaml configuration set up
+    
+
     # Access epochs via cfg.training.epochs
     epochs = cfg.training.epochs
     print(f"Training for {epochs} epochs")
@@ -48,3 +155,12 @@ def main(cfg: DictConfig):
     print(f"Model layers: {num_layers}")
 
 
+    n_train_set = n_val_set = None #all available images
+
+if __name__ == 'main':
+    train()
+
+
+#git add .
+#git commit -m "Fix bug in data parser"
+#git push

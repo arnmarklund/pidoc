@@ -10,14 +10,13 @@ import time
 import hydra
 from omegaconf import DictConfig
 
-from helpers.generator import build_sampler, vega, mags, inds
+from helpers.generator import build_sampler
 
 import helpers.models as models
 import helpers.utils as utils
 import helpers.eval as eval
 
 @hydra.main(config_path="conf", config_name="ced", version_base=None)
-
 def train(cfg: DictConfig, verbose = True):
     
     """ In the cfg tree, the following should be specified
@@ -43,7 +42,7 @@ def train(cfg: DictConfig, verbose = True):
     version         : needs to specify either 'cnn' or 'ced' and optionally 'cmd'
     
     """
-
+    
     utils.model_setup(cfg, cfg.verbose)
 
     out_dir = os.path.join(cfg.out_dir, cfg.out_mod)
@@ -57,14 +56,19 @@ def train(cfg: DictConfig, verbose = True):
         raise ValueError('Please specify CED in version (configs/dset/)')
 
 
-    #Dynamical calling from the .yaml scripts
-    #from pidoc.helpers import metrics
-    #
-    #for metric_name in cfg.optim.opt.metrics:
-    #    fn = getattr(metrics, metric_name)
-    #    result = fn(y_true, y_pred)
+    # Define the experiment directory for the current model / framework
+    exp_dir = os.path.join(out_dir, model_type)
+    if resume_version is None:
+        curr_version = get_current_version_dir(exp_dir)
+    else:
+        curr_version = resume_version
+    curr_exp_dir = os.path.join(exp_dir, "version_" + str(curr_version))
+    create_dir(curr_exp_dir)
 
-    #Load from json or set up for first time
+
+    last_model_path = os.path.join(curr_exp_dir, "last-model.keras")
+    best_model_path = os.path.join(curr_exp_dir, "best-model.keras")
+    csv_log_path = os.path.join(curr_exp_dir, "training-log.csv")
 
 
     start_time = time.time()

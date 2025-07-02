@@ -8,7 +8,7 @@ from tf.keras.applications.vgg16 import VGG16  # Only needed if you use VGG16
 def mse(y_true, y_pred):
     return K.losses.mean_squared_error(y_true, y_pred)
 
-def build_vgg_loss(subresolution=160):
+def build_vgg_loss(subresolution=300):
     vgg = VGG16(
         weights="imagenet",
         include_top=False,
@@ -23,34 +23,27 @@ def build_vgg_loss(subresolution=160):
     model.trainable = False
     return model
 
-
 vgg_model = build_vgg_loss()  # ugly... but it works
 
 @K.saving.register_keras_serializable()
 def mix_mse_perceptual(y_true, y_pred):
-    alphap = 0.5
-    alphap2 = 0.5
-    alphap3 = 0.5
+    alpha_p1, alpha_p2, alpha_p3 = 0.5, 0.5, 0.5
+
+    # duplicate images so it has 3 "color" channels (to fit VGG input)
     y_true = K.ops.concatenate((y_true, y_true, y_true), axis=-1)
     y_pred = K.ops.concatenate((y_pred, y_pred, y_pred), axis=-1)
 
-    vgg = VGG16(include_top=False, weights="imagenet", input_shape=(160, 160, 3))
+    # Feed the VGG model
+    out_vgg_true = vgg_model(y_true)
+    out_vgg_pred = vgg_model(y_pred)
 
-    loss_model = Model(inputs=vgg.input, outputs=vgg.get_layer("block1_conv1").output)
-    loss_model.trainable = False
-    perceptual = K.ops.mean(K.ops.square(loss_model(y_true) - loss_model(y_pred)))
+    # Get the loss terms for each output layer
+    p1 = K.ops.mean(K.ops.square(out_vgg_true[0] - out_vgg_pred[0]))
+    p2 = K.ops.mean(K.ops.square(out_vgg_true[1] - out_vgg_pred[1]))
+    p3 = K.ops.mean(K.ops.square(out_vgg_true[2] - out_vgg_pred[2]))
 
-    loss_model = Model(inputs=vgg.input, outputs=vgg.get_layer("block1_conv2").output)
-    loss_model.trainable = False
-    perceptual2 = K.ops.mean(K.ops.square(loss_model(y_true) - loss_model(y_pred)))
+    return alpha_p1 * p1 + alpha_p2 * p2 + alpha_p3 * p3
 
-    loss_model = Model(inputs=vgg.input, outputs=vgg.get_layer("block2_conv2").output)
-    loss_model.trainable = False
-    perceptual3 = K.ops.mean(K.ops.square(loss_model(y_true) - loss_model(y_pred)))
-
-    mix = alphap * perceptual + alphap2 * perceptual2 + alphap3 * perceptual3
-    mix = K.ops.mean(K.ops.square(y_true - y_pred))
-    return mix
 
 @K.saving.register_keras_serializable()
 def coeff_determination(y_true, y_pred, eps=1e-8):    
@@ -109,11 +102,8 @@ def age_loss(y_true, y_pred):
 def dis_loss(y_true, y_pred):
     return K.losses.mean_squared_error(y_true[...,1], y_pred[...,1])
 
-
 @K.saving.register_keras_serializable()
 def combined_loss(y_true, y_pred, weight = 0.5):
-    #mass_loss_ = K.losses.mean_squared_error(y_true[...,0], y_pred[...,0])
-    #flux_loss_ = K.losses.mean_squared_error(y_true[...,1], y_pred[...,1])
     flux_loss_ = flux_loss(y_true, y_pred)
     mass_loss_ = mass_loss(y_true, y_pred)
     
@@ -123,7 +113,6 @@ def combined_loss(y_true, y_pred, weight = 0.5):
 
 @K.saving.register_keras_serializable()
 def combined_loss_dage(y_true, y_pred, weight = 0.5):
-    
     age_loss_ = age_loss(y_true, y_pred)
     dis_loss_ = dis_loss(y_true, y_pred)
 

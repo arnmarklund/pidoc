@@ -141,7 +141,83 @@ def decoder_modified(encoded_source, encoded_dens, encoded_comb,
 
     return decoded
 
+def CNN(input_flux, input_cols, dp=10.0 ** (-2.5)):
 
+    def structure(input_source, iteration, dp=10.0 ** (-2.5)):
+        ### CONV 1
+        c1 = Conv2D(16, (10, 10), activation="relu", name=f"Conv-{iteration}-1", padding="valid")(input_source)
+        c1 = BatchNormalization()(c1)
+        c1 = SpatialDropout2D(dp)(c1)
+        c1 = Activation("relu")(c1)
+        ### MAXPOOL 1
+        c1 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-1")(c1)
+        
+        ### CONV 2
+        c2 = Conv2D(32, (10, 10), activation="relu", name=f"Conv-{iteration}-2", padding="valid")(c1)
+        c2 = BatchNormalization()(c2)
+        c2 = SpatialDropout2D(dp)(c2)
+        c2 = Activation("relu")(c2)
+        ### MAXPOOL 2
+        c2 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-2")(c2)
+        
+        ### CONV 3
+        c2 = Conv2D(64, (5, 5), activation="relu", name=f"Conv-{iteration}-3", padding="valid")(c2)
+        c2 = BatchNormalization()(c2)
+        c2 = SpatialDropout2D(dp)(c2)
+        c2 = Activation("relu")(c2)
+        ### MAXPOOL 3
+        c2 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-3")(c2)
+
+        ### CONV 4
+        c2 = Conv2D(128, (5, 5), activation="relu", name=f"-{iteration}Conv-4", padding="valid")(c2)
+        c2 = BatchNormalization()(c2)
+        c2 = SpatialDropout2D(dp)(c2)
+        c2 = Activation("relu")(c2)
+        ### MAXPOOL 4
+        c2 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-4")(c2)
+
+        ### FLATTEN
+        c2 = Flatten(name=f"Flat-{iteration}")(c2)
+        c2 = Dropout(0.1)(c2)
+        ### DENSE 1
+        D1 = Dense(64, activation="relu", name=f"Dense-{iteration}-1")(c2)
+        D1 = BatchNormalization()(D1)
+        D1 = Activation("relu")(D1)
+        ### DENSE 2
+        D2 = Dense(32, activation="relu", name=f"Dense-{iteration}-2")(D1)
+        D2 = BatchNormalization()(D2)
+        D2 = Activation("relu")(D2)
+        ### DENSE 3
+        D3 = Dense(16, activation="relu", name=f"Dense-{iteration}-3")(D2)
+        D3 = BatchNormalization()(D3)
+        D3 = Activation("relu")(D3)
+        
+        ### DENSE OUT
+        #xi = Dense(2, activation="linear", name=f"Out-{iteration}")(D3)
+        
+        return D3
+    
+    to_concat = []
+    for inp,iter in zip([input_flux, input_cols],[1,2]):
+        to_concat.append(structure(inp, iter, dp)) #x1, x2
+    
+    #Add a third input that is concatenated - if possible remove the previous two (try it out)
+    combined_input = Concatenate(axis=-1)([input_flux, input_cols])
+    to_concat.append(structure(combined_input,3,dp))
+
+    outp_conc = concatenate(to_concat)
+    
+    D4  = Dense(24, activation='relu', name='Dense-4')(outp_conc) 
+    D4  = BatchNormalization()(D4)
+    D4  = Dropout(0.1)(D4)
+    
+    D5  = Dense(12, activation='relu', name='Dense-5')(D4)
+    D5  = BatchNormalization()(D5)
+    D5  = Dropout(0.1)(D5)
+    
+    out = Dense(2, activation='linear', name='Out')(D5)
+
+    return out
 
 def CNN_CMD(input_CMDs, dp = 10**(-2.5)): 
         
@@ -206,10 +282,129 @@ def CNN_CMD(input_CMDs, dp = 10**(-2.5)):
 
     return out
 
-def network_CNN(subresolution, dp=10.0 ** (-2.5), ver = 1):
-    return
+def CNN_CMDs(input_flux, input_cols, input_CMDs, dp=10.0 ** (-2.5)):
 
-def network_CNN_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
+    def structure(input_source, iteration, dp=10.0 ** (-2.5)):
+        ### CONV 1
+        c1 = Conv2D(16, (10, 10), activation="relu", name=f"Conv-{iteration}-1", padding="valid")(input_source)
+        c1 = BatchNormalization()(c1)
+        c1 = SpatialDropout2D(dp)(c1)
+        c1 = Activation("relu")(c1)
+        ### MAXPOOL 1
+        c1 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-1")(c1)
+        
+        ### CONV 2
+        c2 = Conv2D(32, (10, 10), activation="relu", name=f"Conv-{iteration}-2", padding="valid")(c1)
+        c2 = BatchNormalization()(c2)
+        c2 = SpatialDropout2D(dp)(c2)
+        c2 = Activation("relu")(c2)
+        ### MAXPOOL 2
+        c2 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-2")(c2)
+        
+        ### CONV 3
+        c2 = Conv2D(64, (5, 5), activation="relu", name=f"Conv-{iteration}-3", padding="valid")(c2)
+        c2 = BatchNormalization()(c2)
+        c2 = SpatialDropout2D(dp)(c2)
+        c2 = Activation("relu")(c2)
+        ### MAXPOOL 3
+        c2 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-3")(c2)
+
+        ### CONV 4
+        c2 = Conv2D(128, (5, 5), activation="relu", name=f"-{iteration}Conv-4", padding="valid")(c2)
+        c2 = BatchNormalization()(c2)
+        c2 = SpatialDropout2D(dp)(c2)
+        c2 = Activation("relu")(c2)
+        ### MAXPOOL 4
+        c2 = MaxPooling2D(pool_size=(2, 2), name=f"Pool-{iteration}-4")(c2)
+
+        ### FLATTEN
+        c2 = Flatten(name=f"Flat-{iteration}")(c2)
+        c2 = Dropout(0.1)(c2)
+        ### DENSE 1
+        D1 = Dense(64, activation="relu", name=f"Dense-{iteration}-1")(c2)
+        D1 = BatchNormalization()(D1)
+        D1 = Activation("relu")(D1)
+        ### DENSE 2
+        D2 = Dense(32, activation="relu", name=f"Dense-{iteration}-2")(D1)
+        D2 = BatchNormalization()(D2)
+        D2 = Activation("relu")(D2)
+        ### DENSE 3
+        D3 = Dense(16, activation="relu", name=f"Dense-{iteration}-3")(D2)
+        D3 = BatchNormalization()(D3)
+        D3 = Activation("relu")(D3)
+        
+        ### DENSE OUT
+        #xi = Dense(2, activation="linear", name=f"Out-{iteration}")(D3)
+        return D3
+    
+    def CMD_branch(input_CMDs, dp=0.01):
+        x = Conv2D(16, (5, 5), activation="relu", name="Conv-CMD-1", padding="valid")(input_CMDs)
+        x = BatchNormalization()(x)
+        x = MaxPooling2D(pool_size=(2, 2), name="Pool-CMD-1")(x)
+        x = SpatialDropout2D(dp)(x)
+
+        x = Conv2D(32, (3, 3), activation="relu", name="Conv-CMD-2", padding="valid")(x)
+        x = BatchNormalization()(x)
+        x = MaxPooling2D(pool_size=(2, 2), name="Pool-CMD-2")(x)
+        x = SpatialDropout2D(dp)(x)
+
+        x = Flatten(name="Flat-CMD")(x)
+        x = Dense(32, activation="relu", name="Dens-CMD")(x)
+        x = BatchNormalization()(x)
+        x = Dropout(dp)(x)
+        return x
+
+
+    encoded_CMD = CMD_branch(input_CMDs, dp)
+    
+    to_concat = []
+    for inp,iter in zip([input_flux, input_cols],[1,2]):
+        to_concat.append(structure(inp, iter, dp)) #x1, x2
+    
+    #Add a third input that is concatenated - if possible remove the previous two (try it out)
+    combined_input = Concatenate(axis=-1)([input_flux, input_cols])
+    to_concat.append(structure(combined_input,3,dp))
+
+    outp_conc = Concatenate(axis=-1)(to_concat + [encoded_CMD]) #concatenate(to_concat)
+        
+    D4  = Dense(64, activation='relu', name='Dense-4')(outp_conc) 
+    D4  = BatchNormalization()(D4)
+    D4  = Dropout(0.1)(D4)
+
+    D5  = Dense(32, activation='relu', name='Dense-5')(D4)
+    D5  = BatchNormalization()(D5)
+    D5  = Dropout(0.1)(D5)
+
+    D6  = Dense(16, activation='relu', name='Dense-6')(D5)
+    D6  = BatchNormalization()(D6)
+    D6  = Dropout(0.1)(D6)
+    
+    out = Dense(2, activation='linear', name='Out')(D6)
+
+    return out
+
+###################################################################
+##------------------------ Model Networs ------------------------##
+###################################################################
+
+def network_CNN(subresolution, dp=10.0 ** (-2.5), ver = 1):
+
+    # Inputs
+    input_flux = Input(shape=(subresolution, subresolution, 1))
+    input_cols = Input(shape=(subresolution, subresolution, 1))
+
+    #CNN
+    #cnn_outputs = CNN_CMDs(input_flux, input_cols, input_CMDs, dp) #independent of the CED for now
+    cnn_outputs = CNN(input_flux, input_cols, dp) 
+
+    # Model
+    model   = Model(inputs=[input_flux, input_cols],
+                    outputs=cnn_outputs)
+    return model
+
+
+def network_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
+    "CMDs only: ver = 1, 2 or 3 and sets the number of CMDs"
 
     # Inputs
     input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))
@@ -238,10 +433,54 @@ def network_CNN_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
         
     return model
 
+def network_CNN_CMD(subresolution, cmdresolution, dp=10.0 ** (-2.5), ver = 1):
+    
+    
+    # Inputs
+    input_flux = Input(shape=(subresolution, subresolution, 1))
+    input_cols = Input(shape=(subresolution, subresolution, 1))
+    input_CMDs = Input(shape=(cmdresolution, cmdresolution, 3))
+
+    #CNN
+    cnn_outputs = CNN_CMDs(input_flux, input_cols, input_CMDs, dp) #independent of the CED for now
+
+    # Model
+    model   = Model(inputs=[input_flux, input_cols, input_CMDs],
+                    outputs=cnn_outputs)
+    
+    return model
 
 
 def network_CED(subresolution, dp=10.0 ** (-2.5), ver = 1):
-    return
+    # Inputs
+    input_flux = Input(shape=(subresolution, subresolution, 1))
+    input_cols = Input(shape=(subresolution, subresolution, 1))
+
+    
+    # Shared encoder
+    combined_flux_cols = Concatenate(axis=-1)([input_flux, input_cols])
+    
+    encoded_flux, skip_connections_flux = encoder(input_flux, dp)
+    encoded_cols, skip_connections_cols = encoder(input_cols, dp)
+    encoded_comb, skip_connections_comb = encoder(combined_flux_cols, dp)
+    
+    # Decoders #WARNING
+    background_output = decoder_modified(encoded_flux, encoded_cols, encoded_comb,
+                                skip_connections_flux, skip_connections_cols, skip_connections_comb,
+                                "background_output", dp)
+    
+    mass_map_output   = decoder_modified(encoded_flux, encoded_cols, encoded_comb,
+                                skip_connections_flux, skip_connections_cols, skip_connections_comb,
+                                "mass_map_output", dp)
+
+    combined_output     = Concatenate(axis=-1, name = 'combined_output')([mass_map_output, background_output])
+
+    # Model
+    model   = Model(inputs=[input_flux, input_cols],
+                    outputs=combined_output)
+    #model = Model(inputs=input_source, outputs=[cnn_outputs, mass_map_output, background_output])
+    return model
+
 
 def network_CED_CMD(subresolution, cmdresolution, dp=10.0 ** (-2.5), ver = 1):
     return

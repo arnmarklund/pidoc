@@ -1,7 +1,7 @@
 import os
 import numpy as np
 
-from tensorflow.keras.utils import Sequence
+
 from omegaconf import OmegaConf
 from scipy.ndimage import gaussian_filter
 

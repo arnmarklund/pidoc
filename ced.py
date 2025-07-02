@@ -3,10 +3,9 @@
 import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
 
-import numpy as np
-
 import tensorflow as tf
 import tensorflow.keras as K
+
 import time
 import hydra
 from omegaconf import DictConfig
@@ -15,6 +14,7 @@ from helpers.generator import build_sampler, vega, mags, inds
 
 import helpers.models as models
 import helpers.utils as utils
+import helpers.eval as eval
 
 @hydra.main(config_path="conf", config_name="ced", version_base=None)
 
@@ -54,7 +54,7 @@ def train(cfg: DictConfig, verbose = True):
     cfg_optim   = cfg["optim"]
 
     if 'CED' not in cfg_dset.version:
-        raise ValueError('Please specify CED in version')
+        raise ValueError('Please specify CED in version (configs/dset/)')
 
 
     #Dynamical calling from the .yaml scripts
@@ -65,27 +65,6 @@ def train(cfg: DictConfig, verbose = True):
     #    result = fn(y_true, y_pred)
 
     #Load from json or set up for first time
-    if cfg.resume_model is None:
-        CED_model = getattr(models, cfg_model.model)
-        
-        model = CED_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
-        
-        model.summary()
-        with open(os.path.join(out_dir, "model.json"), "w") as json_file:
-            json_file.write(model.to_json())
-
-    else:
-        # Load model from its json config
-        json_file = open(os.path.join(out_dir, "model.json"), "r")
-        loaded_model_json = json_file.read()
-        json_file.close()
-        model = K.models.model_from_json(loaded_model_json)
-
-
-    #Continue from CED_HST line 100!
-
-    
-
 
 
     start_time = time.time()
@@ -102,9 +81,50 @@ def train(cfg: DictConfig, verbose = True):
         train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
 
 
+        if cfg.resume_model is None:
+            CED_model = getattr(models, cfg_model.model)
+            
+            model = CED_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
+            
+            with open(os.path.join(out_dir, "model.json"), "w") as json_file:
+                json_file.write(model.to_json())
+
+        else:
+            # Load model from its json config
+            json_file = open(os.path.join(out_dir, "model.json"), "r")
+            loaded_model_json = json_file.read()
+            json_file.close()
+            model = K.models.model_from_json(loaded_model_json)
+
+        model.summary()
 
 
+        # Optimizer and model compilation with losses / val metrics
+        losses, metrics = [], []
+        for l in cfg_optim["loss_fn"]:
+            losses.append(getattr(eval, l))
+        for m in cfg_optim["metrics"]:
+            metrics.append(getattr(eval, m))
 
+        adam = K.optimizers.Adam(learning_rate=cfg_optim["lr"])
+        model.compile(optimizer=adam, loss=losses, metrics=metrics)
+
+
+        # Most recent / last model checkpoint
+        last_model_callback = K.callbacks.ModelCheckpoint(
+            filepath=last_model_path, save_weights_only=False, save_best_only=False
+        )
+
+        # Best model checkpoint
+        best_model_callback = K.callbacks.ModelCheckpoint(
+            filepath=best_model_path,
+            monitor="val_coeff_determination",
+            mode="max",
+            save_best_only=True,
+        )
+
+        csv_logger = K.callbacks.CSVLogger(csv_log_path, separator=",", append=True)
+        
 
 
         # Fit
@@ -123,44 +143,15 @@ def train(cfg: DictConfig, verbose = True):
             initial_epoch=initial_epoch,
         )
 
-
-
-
-
-
-
     end_time = time.time()
-    print()
-    return None
+    print("Training complete! Total time: {} s".format(int(end_time - start_time)))
 
-
-
-
-
-
-
-
-
-def main(cfg: DictConfig, verbose = True):
-
-    #Print yaml configuration set up
-    
-
-    # Access epochs via cfg.training.epochs
-    epochs = cfg.training.epochs
-    print(f"Training for {epochs} epochs")
-
-    # Access model params similarly
-    num_layers = cfg.model.num_layers
-    print(f"Model layers: {num_layers}")
-
-
-    n_train_set = n_val_set = None #all available images
+    return
 
 if __name__ == 'main':
     train()
 
 
 #git add .
-#git commit -m "Fix bug in data parser"
+#git commit -m "Updated"
 #git push

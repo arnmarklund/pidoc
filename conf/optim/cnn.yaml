@@ -1,0 +1,6 @@
+subresolution : 300
+stepsaving    : 10
+dropout_rate  : 0.1
+filters       : ["f475w", "f814w"]
+lr            : 0.001
+loss_weight   : 0.75

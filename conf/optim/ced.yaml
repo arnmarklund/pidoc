@@ -1,0 +1,13 @@
+
+
+# Loss
+wnuc: 0
+loss_fn:
+  - mse
+loss_weight: 0.75
+metrics:
+  - coeff_determination
+  - mass_coeff_determination
+  - flux_coeff_determination
+  - mass_loss
+  - flux_loss

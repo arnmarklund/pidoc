@@ -8,7 +8,6 @@
 # -*- coding: utf-8 -*-
 import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
-print("CUDA_VISIBLE_DEVICES:", os.environ.get("CUDA_VISIBLE_DEVICES"))
 
 import tensorflow as tf
 import keras
@@ -94,115 +93,113 @@ def train(cfg: DictConfig):
     start_time = time.time()
         
     # Initialize the paralell GPU strategy
-    strategy = tf.distribute.MirroredStrategy()
-    ngpus = strategy.num_replicas_in_sync
-    print("Number of devices: {}".format(ngpus))
-    
-    with strategy.scope():
-    
-        # Load the data
-        train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
+    ngpus = tf.config.list_physical_devices('GPU')
+    print(f"GPUs detected: {ngpus}")
 
-        # Instanciate the model
-        if cfg_dset.nstart > 0 and os.path.exists(last_model_path):
-            # If resume training, load model and get the epoch number from which resuming
-            model : keras.Model = keras.saving.load_model(last_model_path)
-            initial_epoch = cfg_optim.nstart + 1
-            print(f"Resuming from epoch {initial_epoch}, model: {last_model_path}")
-            #initial_epoch = int(pd.read_csv(csv_log_path)["epoch"].iloc[-1]) + 1
-        else:
-            # otherwise instanciate the model from scratch
-            print("Instanciate model")
+
+    # Load the data
+    train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
+
+    # Instanciate the model
+    if cfg_dset.nstart > 0 and os.path.exists(last_model_path):
+        # If resume training, load model and get the epoch number from which resuming
+        model : keras.Model = keras.saving.load_model(last_model_path)
+        initial_epoch = cfg_optim.nstart + 1
+        print(f"Resuming from epoch {initial_epoch}, model: {last_model_path}")
+        #initial_epoch = int(pd.read_csv(csv_log_path)["epoch"].iloc[-1]) + 1
+    else:
+        # otherwise instanciate the model from scratch
+        print("Instanciate model")
+        
+        NN_model = getattr(models, cfg_model.model)
+
+        if "cmdresolution" in inspect.signature(NN_model).parameters:
             
-            NN_model = getattr(models, cfg_model.model)
-
-            if "cmdresolution" in inspect.signature(NN_model).parameters:
-                
-                if len(cfg_dset.filters) > 2:
-                    if any(f in cfg_dset.version for f in ['CMD12', 'CMD13', 'CMD23']):
-                        ver = 2
-                    else:
-                        ver = 3
+            if len(cfg_dset.filters) > 2:
+                if any(f in cfg_dset.version for f in ['CMD12', 'CMD13', 'CMD23']):
+                    ver = 2
                 else:
-                    ver = 1
-
-                if "subresolution" in inspect.signature(NN_model).parameters:
-                    NN_model = partial( cfg_dset.subresolution, 
-                                        cfg_dset.cmdresolution,
-                                        cfg_optim.dropout_rate,
-                                        ver)
-                else:
-                    NN_model = partial( cfg_dset.cmdresolution,
-                                        cfg_optim.dropout_rate,
-                                        ver)
+                    ver = 3
             else:
-                NN_model = partial( cfg_dset.subresolution,
+                ver = 1
+
+            if "subresolution" in inspect.signature(NN_model).parameters:
+                NN_model = partial( cfg_dset.subresolution, 
+                                    cfg_dset.cmdresolution,
                                     cfg_optim.dropout_rate,
-                                    ver)                                    
+                                    ver)
+            else:
+                NN_model = partial( cfg_dset.cmdresolution,
+                                    cfg_optim.dropout_rate,
+                                    ver)
+        else:
+            NN_model = partial( cfg_dset.subresolution,
+                                cfg_optim.dropout_rate,
+                                ver)                                    
 
-                update_wrapper(NN_model, getattr(models, cfg_model.model))
-                
-
-
-            model : keras.Model = NN_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
-            initial_epoch = 0
-
-        model.summary()
-
-        # Optimizer and model compilation with losses / val metrics
-        losses, metrics = [], []
-        for l in cfg_optim.loss_fn:
-            loss_fn = getattr(eval, l)
+            update_wrapper(NN_model, getattr(models, cfg_model.model))
             
-            # Check if 'weight' is a parameter in the function signature
-            if "weight" in inspect.signature(loss_fn).parameters:
-                loss_fn = partial(loss_fn, weight=cfg_optim.loss_weight)
-                update_wrapper(loss_fn, getattr(eval, l))
-                
-            losses.append(loss_fn)
-
-        for m in cfg_optim.metrics:
-            metrics.append(getattr(eval, m))
 
 
-        adam = keras.optimizers.Adam(learning_rate=cfg_optim.lr)
-        model.compile(optimizer=adam, loss=losses, metrics=metrics)
+        model : keras.Model = NN_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
+        initial_epoch = 0
 
-        # Most recent / last model checkpoint
-        last_model_callback = keras.callbacks.ModelCheckpoint(
-            filepath=last_model_path, save_weights_only=False, save_best_only=False
-        )
+    model.summary()
 
-        # Best model checkpoint
-        best_model_callback = keras.callbacks.ModelCheckpoint(
-            filepath=best_model_path,
-            monitor=cfg_optim.monitor,
-            mode="max",
-            save_best_only=True,
-        )
+    # Optimizer and model compilation with losses / val metrics
+    losses, metrics = [], []
+    for l in cfg_optim.loss_fn:
+        loss_fn = getattr(eval, l)
+        
+        # Check if 'weight' is a parameter in the function signature
+        if "weight" in inspect.signature(loss_fn).parameters:
+            loss_fn = partial(loss_fn, weight=cfg_optim.loss_weight)
+            update_wrapper(loss_fn, getattr(eval, l))
+            
+        losses.append(loss_fn)
 
-        # Early stopping
-        es_callback = keras.callbacks.EarlyStopping(
-            monitor=cfg_optim.monitor, patience=cfg_optim.es_patience, mode="max"
-        )
+    for m in cfg_optim.metrics:
+        metrics.append(getattr(eval, m))
 
-        csv_logger = keras.callbacks.CSVLogger(csv_log_path, separator=",", append=True)
 
-        # Fit
-        model.fit(
-            train_sampler,
-            epochs=cfg_optim.epochs,
-            verbose=cfg.verbose,
-            callbacks=[
-                last_model_callback,
-                best_model_callback,
-                csv_logger,
-                es_callback,
-            ],
-            shuffle=True,
-            validation_data=val_sampler,
-            initial_epoch=initial_epoch,
-        )
+    adam = keras.optimizers.Adam(learning_rate=cfg_optim.lr)
+    model.compile(optimizer=adam, loss=losses, metrics=metrics)
+
+    # Most recent / last model checkpoint
+    last_model_callback = keras.callbacks.ModelCheckpoint(
+        filepath=last_model_path, save_weights_only=False, save_best_only=False
+    )
+
+    # Best model checkpoint
+    best_model_callback = keras.callbacks.ModelCheckpoint(
+        filepath=best_model_path,
+        monitor=cfg_optim.monitor,
+        mode="max",
+        save_best_only=True,
+    )
+
+    # Early stopping
+    es_callback = keras.callbacks.EarlyStopping(
+        monitor=cfg_optim.monitor, patience=cfg_optim.es_patience, mode="max"
+    )
+
+    csv_logger = keras.callbacks.CSVLogger(csv_log_path, separator=",", append=True)
+
+    # Fit
+    model.fit(
+        train_sampler,
+        epochs=cfg_optim.epochs,
+        verbose=cfg.verbose,
+        callbacks=[
+            last_model_callback,
+            best_model_callback,
+            csv_logger,
+            es_callback,
+        ],
+        shuffle=True,
+        validation_data=val_sampler,
+        initial_epoch=initial_epoch,
+    )
 
     end_time = time.time()
     print("Training complete! Total time: {} s".format(int(end_time - start_time)))

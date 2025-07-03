@@ -1,3 +1,2 @@
-
+#Specify model name, see pidoc/helpers/models.py
 model : network_CMD 
-ver   : 1

@@ -1,6 +1,6 @@
     
 
-data_dir      : ../data/inputs/
+data_dir      : data/inputs/
 version       : CED_1
 
 filters       :

@@ -8,9 +8,10 @@
 # -*- coding: utf-8 -*-
 import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
+print("CUDA_VISIBLE_DEVICES:", os.environ.get("CUDA_VISIBLE_DEVICES"))
 
 import tensorflow as tf
-from tensorflow import keras
+import keras
 
 import time
 import inspect
@@ -45,7 +46,12 @@ def train(cfg: DictConfig):
         subresolution : int, 
           
     cmdresolution   : 64 (128, 256)
-    version         : needs to specify either 'CNN' or 'CED' and optionally 'CMD'
+
+    version         : needs to specify either 'CNN' or 'CED'    
+                        optional:   CMD, if only 2 CMDs specify:
+                                    CMD12, CMD13 or CMD23.
+                                    
+                    
     
     """
 
@@ -58,14 +64,26 @@ def train(cfg: DictConfig):
     cfg_model   = cfg.model
     cfg_optim   = cfg.optim
 
+    if cfg_dset.chunk_size is None:
+        cfg_dset.chunk_size = cfg_dset.batch_size
+
     if not any(x in cfg_dset.version.upper() for x in ['CED', 'CNN']):
         raise ValueError('Please specify CED or CNN in configs/dset/cnn or configs/dset/cnn')
 
+    if cfg_dset.cmdresolution is not None and 'CMD' not in cfg_dset.version.upper():
+        print('Ambiguous input: CMD is not specified in dset.version, but CMD resolution is. ',
+              'Enabling CMD per default.')
+        cfg_dset.version += 'CMD'
+    elif cfg_dset.cmdresolution is None and 'CMD' in cfg_dset.version.upper():
+        print('Ambiguous input: CMD is specified in dset.version, but CMD resolution is not. ',
+              'Enabling CMD per default.')
+        cfg_dset.cmdresolution = 64
+
     # Define the experiment directory for the current model / framework
-    if cfg.resume_model is None:
+    if cfg.resume_version is None:
         curr_version = utils.get_current_version_dir(out_dir)
     else:
-        curr_version = cfg.resume_model
+        curr_version = cfg.resume_version
     curr_exp_dir = os.path.join(out_dir, "version_" + str(curr_version))
     
 
@@ -96,8 +114,37 @@ def train(cfg: DictConfig):
             # otherwise instanciate the model from scratch
             print("Instanciate model")
             
-            CED_model = getattr(models, cfg_model.model)
-            model : keras.Model = CED_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
+            NN_model = getattr(models, cfg_model.model)
+
+            if "cmdresolution" in inspect.signature(NN_model).parameters:
+                
+                if len(cfg_dset.filters) > 2:
+                    if any(f in cfg_dset.version for f in ['CMD12', 'CMD13', 'CMD23']):
+                        ver = 2
+                    else:
+                        ver = 3
+                else:
+                    ver = 1
+
+                if "subresolution" in inspect.signature(NN_model).parameters:
+                    NN_model = partial( cfg_dset.subresolution, 
+                                        cfg_dset.cmdresolution,
+                                        cfg_optim.dropout_rate,
+                                        ver)
+                else:
+                    NN_model = partial( cfg_dset.cmdresolution,
+                                        cfg_optim.dropout_rate,
+                                        ver)
+            else:
+                NN_model = partial( cfg_dset.subresolution,
+                                    cfg_optim.dropout_rate,
+                                    ver)                                    
+
+                update_wrapper(NN_model, getattr(models, cfg_model.model))
+                
+
+
+            model : keras.Model = NN_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
             initial_epoch = 0
 
         model.summary()

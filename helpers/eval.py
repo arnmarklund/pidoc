@@ -1,8 +1,9 @@
+import os
+os.environ["KERAS_BACKEND"] = "tensorflow"
 
-from tensorflow import keras
-
+import keras
 from keras.models import Model
-from tf.keras.applications.vgg16 import VGG16  # Only needed if you use VGG16
+from keras.applications.vgg16 import VGG16  # Only needed if you use VGG16
 
 
 def mse(y_true, y_pred):
@@ -23,7 +24,7 @@ def build_vgg_loss(subresolution=300):
     model.trainable = False
     return model
 
-vgg_model = build_vgg_loss()  # ugly... but it works
+#vgg_model = build_vgg_loss()  # ugly... but it works
 
 @keras.saving.register_keras_serializable()
 def mix_mse_perceptual(y_true, y_pred):

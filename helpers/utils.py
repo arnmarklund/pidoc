@@ -53,11 +53,10 @@ def load_complementary_data(data_dir, filters, split):
 
     back                = np.load(os.path.join(data_dir, 'Backgrounds.npy')) #HST PHAT backgrounds
             
-    trans               = {f.upper():np.loadtxt(os.path.join(data_dir, f'TransmissionCurves/HST_WFC3_UVIS1.{f.upper()}.dat')) for f in [filter1, filter2]}
+    trans               = {f.upper():np.loadtxt(os.path.join(data_dir, f'TransmissionCurves/HST_WFC3_UVIS1.{f.upper()}.dat')) for f in filters}
     
     track               = np.loadtxt(os.path.join(data_dir, 'tracker.dat')) #File is not limited to filter1 and filter2
 
-    
     train_back_indices  = np.loadtxt(os.path.join(data_dir,'dataset/indices_train_back.dat')).astype(np.int64) #Defined in NewDataset/dataset/tests.ipynb
     
     val_back_indices    = np.loadtxt(os.path.join(data_dir,'dataset/indices_val_back.dat')).astype(np.int64)

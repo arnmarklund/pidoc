@@ -2,14 +2,16 @@
 
 defaults:
   - _self_
-  - model : ced       # loads configs/model/ced.yaml by default
-  - optim : ced       # loads configs/optim/ced.yaml by default
-  - dset  : ced       # loads configs/dset/ced.yaml by default
+  - model : cnn       # loads configs/model/cnn.yaml by default
+  - optim : cnn       # loads configs/optim/cnn.yaml by default
+  - dset  : cnn       # loads configs/dset/cnn.yaml by default
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled
 
 # Optional global parameters
-
-out_dir : ../data/outputs/CED/
-out_mod : CED1.0.0 
+out_dir : data/outputs/CNN/
+out_mod : CNN1.0.0 
 verbose : 1      
+
+# Training related
+resume_version: 

@@ -4,7 +4,7 @@ os.environ["KERAS_BACKEND"] = "tensorflow"
 import numpy as np
 
 import tensorflow as tf
-from tensorflow.keras.utils import Sequence
+from keras.utils import Sequence
 from scipy.ndimage import gaussian_filter
 
 from .utils import noise_the_GC, load_data_chunk, hist2d_it, load_complementary_data
@@ -30,7 +30,7 @@ inds = {'F336W' : 0,
 
 class DataGenerator(Sequence):
     def __init__(self, path, n_samples, batch_size, chunk_size, split, filters, 
-                 subresolution = 300, cmdresolution = 64, version = 'ced'):
+                 subresolution = 300, cmdresolution = 64, version = 'CNN_CMD'):
         
         #
         self.random_threshold = 0.05       #For switching noised cluster images to clean or no clusters
@@ -70,7 +70,8 @@ class DataGenerator(Sequence):
         self.subresolution  = subresolution
         self.cmdresolution  = cmdresolution
         
-        standardise     = np.load(self.path+'standardising.npy')
+        #TODO: move to get with load_complementary_data? also use os.path.join
+        standardise     = np.load(self.path+'dataset/standardising.npy')
         
         print('Stds images ',standardise)
         self.lum_stds1  = standardise[inds[self.filter1.upper()]]
@@ -84,7 +85,7 @@ class DataGenerator(Sequence):
             self.mag_stds3  = standardise[inds[self.filter3.upper()]+7]
 
         if 'CNN' in self.version.upper():
-            standard_info   = np.load(self.path+'standardising_dage.npy')
+            standard_info   = np.load(self.path+'dataset/standardising_dage.npy')
             self.age_stds   = standard_info[0]
             self.dis_stds   = standard_info[1]
         
@@ -112,7 +113,6 @@ class DataGenerator(Sequence):
                 self.CMD_stds3  = standardise[12+move_index]
                 self.CMDbins3   = (0.0, 4.0, 19.0, 28.0)    
 
-
             else:
 
                 if 'F336W' not in self.filters:
@@ -134,14 +134,12 @@ class DataGenerator(Sequence):
                     raise Warning('bro...')
 
 
-        self.reset()
-
-
     def on_epoch_end(self):
         self.current_chunk_data = None  
         self.current_chunk_start = 0    
         if self.split != 'test':
             np.random.shuffle(self.indices)
+            print('Random shuffle:', self.indices)
         #np.random.shuffle(self.back_indices) #for backgrounds also?
 
     def __call__(self):
@@ -312,12 +310,19 @@ class DataGenerator(Sequence):
             if self.cmdresolution is not None:
 
                 if self.filter3 is not None:
-                    x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32), CMDs3.astype(np.float32)) #CMDs
+
+                    if 'CMD12' in self.version:
+                        x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32)) 
+                    elif 'CMD13' in self.version:
+                        x_set = (CMDs1.astype(np.float32), CMDs3.astype(np.float32)) 
+                    elif 'CMD23' in self.version:
+                        x_set = (CMDs2.astype(np.float32), CMDs3.astype(np.float32)) 
+                    else:
+                        x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32), CMDs3.astype(np.float32)) #CMDs
                 else:
                     x_set = (CMDs1.astype(np.float32)) #CMD
 
                 y_set = dage.astype(np.float32)
-
 
             else:
                 raise ValueError('Not implemented yet')
@@ -373,24 +378,23 @@ class DataGenerator(Sequence):
         self.current_chunk_indices = self.indices[self.current_chunk_start:self.end_index]
         #print('End indices: ', self.current_chunk_start + self.chunk_size, len(self.indices))
 
-        self.current_chunk_data = load_data_chunk(self.current_chunk_indices,
-                                                    self.path, self.split, len(self.indices),
-                                                    self.filter1, self.filter2, self.subresolution,
-                                                    self.version)
+        self.current_chunk_data = load_data_chunk(self.current_chunk_indices, self.path, self.split, 
+                                                  len(self.indices), self.filters, self.subresolution, 
+                                                  self.version)
 
 
 
 def build_sampler(cfg_dset, ngpus = 1):
 
-    data_dir        = cfg_dset["data_dir"]
-    version         = cfg_dset["version"]
-    filters         = cfg_dset["filters"]
-    batch_size      = cfg_dset["batch_size"]
-    chunk_size      = cfg_dset["chunk_size"]
-    n_train_set     = cfg_dset["n_train_set"]
-    n_val_set       = cfg_dset["n_val_set"]
-    subresolution   = cfg_dset["subresolution"]
-    cmdresolution   = cfg_dset["cmdresolution"]
+    data_dir        = cfg_dset.data_dir
+    version         = cfg_dset.version
+    filters         = cfg_dset.filters
+    batch_size      = cfg_dset.batch_size
+    chunk_size      = cfg_dset.chunk_size
+    n_train_set     = cfg_dset.n_train_set
+    n_val_set       = cfg_dset.n_val_set
+    subresolution   = cfg_dset.subresolution
+    cmdresolution   = cfg_dset.cmdresolution
     
 
     Ntrain, Nval, _ = np.loadtxt(data_dir + 'dataset/data_lengths.txt').astype(np.int64)

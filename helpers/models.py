@@ -1,6 +1,9 @@
-from tf.keras.models import Model
+import os
+os.environ["KERAS_BACKEND"] = "tensorflow"
 
-from tf.keras.layers import (
+from keras.models import Model
+
+from keras.layers import (
     Input, 
     Conv2D, 
     MaxPooling2D,
@@ -238,51 +241,55 @@ def CNN_CMD(input_CMDs, dp = 10**(-2.5)):
         x = Dropout(dp)(x)
         return x
 
-    if len(input_CMDs) == 1:
+
+    if isinstance(input_CMDs, (tuple, list)):
+        if len(input_CMDs) == 2:
+            input_CMDs1, input_CMDs2 = input_CMDs
+            ver = 2
+        elif len(input_CMDs) == 3:
+            input_CMDs1, input_CMDs2, input_CMDs3 = input_CMDs
+            ver = 3
+    else:
         input_CMDs1 = input_CMDs
         ver = 1
-    elif len(input_CMDs) == 2:
-        input_CMDs1, input_CMDs2 = input_CMDs
-        ver = 2
-    elif len(input_CMDs) == 3:
-        input_CMDs1, input_CMDs2, input_CMDs3 = input_CMDs
-        ver = 3
-    
+
+
     encoded_CMD1 = CMD_branch(input_CMDs1, 1, dp)
+    
     if ver > 1:
         encoded_CMD2 = CMD_branch(input_CMDs2, 2, dp)
-    else:
+    elif ver == 1:
         combined_input = encoded_CMD1
 
     if ver > 2:
         encoded_CMD3 = CMD_branch(input_CMDs3, 3, dp)
         combined_input = Concatenate(axis=-1)([encoded_CMD1, encoded_CMD2, encoded_CMD3])
-    elif ver > 1:
+    elif ver == 2:
         combined_input = Concatenate(axis=-1)([encoded_CMD1, encoded_CMD2])
 
-    if ver > 2:
+    if ver == 3:
         D4  = Dense(64, activation='relu', name='Dense-4')(combined_input) 
         D4  = BatchNormalization()(D4)
-        D4  = Dropout(0.1)(D4)
-    else:
+        D4  = Dropout(dp)(D4)
+    elif ver == 2:
         D4  = combined_input
 
     if ver > 1:
         D5  = Dense(32, activation='relu', name='Dense-5')(D4) 
         D5  = BatchNormalization()(D5)
-        D5  = Dropout(0.1)(D5)
-    else:
+        D5  = Dropout(dp)(D5)
+    elif ver == 1:
         D5  = combined_input
 
     D6  = Dense(16, activation='relu', name='Dense-f')(D5)
     D6  = BatchNormalization()(D6)
-    D6  = Dropout(0.1)(D6)
+    D6  = Dropout(dp)(D6)
     
     out = Dense(2, activation='linear', name='Out')(D6)
 
     return out
 
-def CNN_CMDs(input_flux, input_cols, input_CMDs, dp=10.0 ** (-2.5)):
+def CNN_ALL(input_flux, input_cols, input_CMDs, dp=10.0 ** (-2.5)):
 
     def structure(input_source, iteration, dp=10.0 ** (-2.5)):
         ### CONV 1
@@ -394,7 +401,6 @@ def network_CNN(subresolution, dp=10.0 ** (-2.5), ver = 1):
     input_cols = Input(shape=(subresolution, subresolution, 1))
 
     #CNN
-    #cnn_outputs = CNN_CMDs(input_flux, input_cols, input_CMDs, dp) #independent of the CED for now
     cnn_outputs = CNN(input_flux, input_cols, dp) 
 
     # Model
@@ -409,22 +415,24 @@ def network_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
     # Inputs
     input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))
     
-    if ver > 1:
+
+    if ver > 2:
+        input_CMDs3 = Input(shape=(cmdresolution, cmdresolution, 3))
+        cnn_outputs = CNN_CMD((input_CMDs1, input_CMDs2, input_CMDs3), dp) 
+        
+        model   = Model(inputs  = [input_CMDs1, input_CMDs2, input_CMDs3],
+                        outputs =  cnn_outputs)
+
+    elif ver > 1:
         input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))
         cnn_outputs = CNN_CMD((input_CMDs1, input_CMDs2), dp) 
 
         model   = Model(inputs  = [input_CMDs1, input_CMDs2],
                         outputs =  cnn_outputs)
 
-    elif ver > 2:
-        input_CMDs3 = Input(shape=(cmdresolution, cmdresolution, 3))
-        cnn_outputs = CNN_CMD((input_CMDs1, input_CMDs2, input_CMDs3), dp) 
-        
-        model   = Model(inputs  = [input_CMDs1, input_CMDs2, input_CMDs3],
-                        outputs =  cnn_outputs)
     else:
 
-        #CNN
+        # CNN for 1 CMD
         cnn_outputs = CNN_CMD(input_CMDs1, dp) 
 
         # Model
@@ -442,7 +450,7 @@ def network_CNN_CMD(subresolution, cmdresolution, dp=10.0 ** (-2.5), ver = 1):
     input_CMDs = Input(shape=(cmdresolution, cmdresolution, 3))
 
     #CNN
-    cnn_outputs = CNN_CMDs(input_flux, input_cols, input_CMDs, dp) #independent of the CED for now
+    cnn_outputs = CNN_ALL(input_flux, input_cols, input_CMDs, dp) #independent of the CED for now
 
     # Model
     model   = Model(inputs=[input_flux, input_cols, input_CMDs],

@@ -383,14 +383,15 @@ class DataGenerator(Sequence):
 def build_sampler(cfg_dset, ngpus = 1):
 
     data_dir        = cfg_dset["data_dir"]
+    version         = cfg_dset["version"]
     filters         = cfg_dset["filters"]
-    n_train_set     = cfg_dset["n_train_set"]
-    n_val_set       = cfg_dset["n_val_set"]
     batch_size      = cfg_dset["batch_size"]
     chunk_size      = cfg_dset["chunk_size"]
+    n_train_set     = cfg_dset["n_train_set"]
+    n_val_set       = cfg_dset["n_val_set"]
     subresolution   = cfg_dset["subresolution"]
     cmdresolution   = cfg_dset["cmdresolution"]
-    version         = cfg_dset["version"]
+    
 
     Ntrain, Nval, _ = np.loadtxt(data_dir + 'dataset/data_lengths.txt').astype(np.int64)
     

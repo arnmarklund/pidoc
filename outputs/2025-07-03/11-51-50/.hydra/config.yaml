@@ -1,0 +1,32 @@
+out_dir: ../data/outputs/CNN/
+out_mod: CNN1.0.0
+verbose: 1
+model:
+  model: network_CMD
+  ver: 1
+optim:
+  wnuc: 0
+  loss_fn:
+  - combined_loss_dage
+  loss_weight: 0.5
+  dropout_rate: 0.1
+  metrics:
+  - coeff_determination
+  - age_coeff_determination
+  - dis_coeff_determination
+  - age_loss
+  - dis_loss
+dset:
+  data_dir: ../data/inputs/
+  version: CNN_1
+  filters:
+  - F475W
+  - F814W
+  nstart: 0
+  epochs: 150
+  batch_size: 32
+  chunk_size: ${batch_size}
+  n_train_set: null
+  n_val_set: null
+  subresolution: 300
+  cmdresolution: 64

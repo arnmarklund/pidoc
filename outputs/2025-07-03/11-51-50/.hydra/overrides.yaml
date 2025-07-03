@@ -1,0 +1,3 @@
+- model=cnn
+- optim=cnn
+- dset=cnn

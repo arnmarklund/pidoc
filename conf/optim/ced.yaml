@@ -1,14 +1,22 @@
-
+# General
+nstart        : 0     
+epochs        : 150
 
 # Loss
-wnuc: 0
-loss_fn:
-  - mse
-loss_weight: 0.75
-dropout_rate : 0.1
+wnuc          : 0
+loss_fn       :
+  - combined_loss
+loss_weight   : 0.75
+dropout_rate  : 0.1
+lr            : 0.001
 metrics:
   - coeff_determination
   - mass_coeff_determination
   - flux_coeff_determination
   - mass_loss
   - flux_loss
+
+# Early stopping
+es_patience: 100000  # equivalent to no early stopping (for now)
+es_delta: 0.01
+monitor : val_coeff_determination

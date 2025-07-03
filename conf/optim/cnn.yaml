@@ -1,6 +1,22 @@
-subresolution : 300
-stepsaving    : 10
+# General
+nstart        : 0     
+epochs        : 150
+
+# Loss
+wnuc          : 0
+loss_fn       :
+  - combined_loss_dage
+loss_weight   : 0.5
 dropout_rate  : 0.1
-filters       : ["f475w", "f814w"]
 lr            : 0.001
-loss_weight   : 0.75
+metrics:
+  - coeff_determination
+  - age_coeff_determination
+  - dis_coeff_determination
+  - age_loss
+  - dis_loss
+
+# Early stopping
+es_patience: 100000  # equivalent to no early stopping (for now)
+es_delta: 0.01
+monitor : val_coeff_determination

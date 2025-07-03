@@ -1,0 +1,32 @@
+out_dir: ../data/outputs/CED/
+out_mod: CED1.0.0
+verbose: 1
+model:
+  model: network_CED
+  ver: 1
+optim:
+  wnuc: 0
+  loss_fn:
+  - combined_loss
+  loss_weight: 0.75
+  dropout_rate: 0.1
+  metrics:
+  - coeff_determination
+  - mass_coeff_determination
+  - flux_coeff_determination
+  - mass_loss
+  - flux_loss
+dset:
+  data_dir: ../data/inputs/
+  version: CED_1
+  filters:
+  - F475W
+  - F814W
+  nstart: 0
+  epochs: 150
+  batch_size: 16
+  chunk_size: ${batch_size}
+  n_train_set: null
+  n_val_set: null
+  subresolution: 300
+  cmdresolution: 64

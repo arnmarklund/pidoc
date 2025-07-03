@@ -26,6 +26,29 @@ def create_dir(dir_path):
         os.makedirs(dir_path)
     return
 
+def get_current_version_dir(exp_dir):
+    if os.path.exists(exp_dir):
+        exp_dirs = os.listdir(exp_dir)
+        versions = [int(k.replace("version_", "")) for k in exp_dirs if "version_" in k]
+        curr_version = max(versions) + 1 if versions else 0
+    else:
+        curr_version = 0
+        
+    return curr_version
+
+
+def build_training_log(log_keys, nstart=1, log_path=None):
+    mylog = {}
+    if nstart == 1:
+        for k in log_keys:
+            mylog[k] = []
+    else:
+        log_pre = np.load(log_path, allow_pickle=True)["log"].item()
+        for k in log_keys:
+            mylog[k] = log_pre[k][:nstart]
+    return mylog
+
+
 def load_complementary_data(data_dir, filters, split):
 
     back                = np.load(os.path.join(data_dir, 'Backgrounds.npy')) #HST PHAT backgrounds

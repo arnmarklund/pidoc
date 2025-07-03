@@ -1,16 +1,12 @@
     
     
 data_dir      : ../data/inputs/
-out_dir       : ../data/outputs/CNN/
 version       : CNN_1
 
 filters       :
   - F475W
   - F814W
 
-
-nstart        : 0     
-epochs        : 150
 batch_size    : 32
 chunk_size    : ${batch_size}
 

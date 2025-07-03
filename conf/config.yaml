@@ -10,6 +10,6 @@ defaults:
 
 # Optional global parameters
 
-out_dir       : ../data/outputs/CED/
-out_mod       : CED1.0.0 
-resume_model  :
+out_dir : ../data/outputs/CED/
+out_mod : CED1.0.0 
+verbose : 1      

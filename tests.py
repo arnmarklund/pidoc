@@ -11,4 +11,6 @@ def train(cfg: DictConfig):
     utils.model_setup(cfg, cfg.verbose)
 
 
+    print(cfg.dset.batch_size, type(cfg.dset.batch_size))
+
 train()

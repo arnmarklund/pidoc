@@ -11,7 +11,6 @@ os.environ["KERAS_BACKEND"] = "tensorflow"
 
 import tensorflow as tf
 import keras
-
 import time
 import inspect
 import hydra
@@ -83,8 +82,9 @@ def train(cfg: DictConfig):
         curr_version = utils.get_current_version_dir(out_dir)
     else:
         curr_version = cfg.resume_version
+        
     curr_exp_dir = os.path.join(out_dir, "version_" + str(curr_version))
-    
+    utils.create_dir(curr_exp_dir)
 
     last_model_path = os.path.join(curr_exp_dir, "last-model.keras")
     best_model_path = os.path.join(curr_exp_dir, "best-model.keras")
@@ -96,12 +96,11 @@ def train(cfg: DictConfig):
     ngpus = tf.config.list_physical_devices('GPU')
     print(f"GPUs detected: {ngpus}")
 
-
     # Load the data
     train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
 
     # Instanciate the model
-    if cfg_dset.nstart > 0 and os.path.exists(last_model_path):
+    if cfg.resume_version is not None and os.path.exists(last_model_path):
         # If resume training, load model and get the epoch number from which resuming
         model : keras.Model = keras.saving.load_model(last_model_path)
         initial_epoch = cfg_optim.nstart + 1
@@ -111,9 +110,9 @@ def train(cfg: DictConfig):
         # otherwise instanciate the model from scratch
         print("Instanciate model")
         
-        NN_model = getattr(models, cfg_model.model)
+        NN_model_fn = getattr(models, cfg_model.model)
 
-        if "cmdresolution" in inspect.signature(NN_model).parameters:
+        if "cmdresolution" in inspect.signature(NN_model_fn).parameters:
             
             if len(cfg_dset.filters) > 2:
                 if any(f in cfg_dset.version for f in ['CMD12', 'CMD13', 'CMD23']):
@@ -123,25 +122,26 @@ def train(cfg: DictConfig):
             else:
                 ver = 1
 
-            if "subresolution" in inspect.signature(NN_model).parameters:
-                NN_model = partial( cfg_dset.subresolution, 
+            if "subresolution" in inspect.signature(NN_model_fn).parameters:
+                NN_model = partial( NN_model_fn,
+                                    cfg_dset.subresolution, 
                                     cfg_dset.cmdresolution,
                                     cfg_optim.dropout_rate,
                                     ver)
             else:
-                NN_model = partial( cfg_dset.cmdresolution,
+                NN_model = partial( NN_model_fn,
+                                    cfg_dset.cmdresolution,
                                     cfg_optim.dropout_rate,
                                     ver)
         else:
-            NN_model = partial( cfg_dset.subresolution,
+            NN_model = partial( NN_model_fn,
+                                cfg_dset.subresolution,
                                 cfg_optim.dropout_rate,
-                                ver)                                    
+                                ver = 1)                                    
 
             update_wrapper(NN_model, getattr(models, cfg_model.model))
             
-
-
-        model : keras.Model = NN_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
+        model : keras.Model = NN_model()
         initial_epoch = 0
 
     model.summary()
@@ -213,3 +213,7 @@ if __name__ == '__main__':
 #git add .
 #git commit -m "Updated"
 #git push
+
+
+#run with: 
+# time python train_keras.py > logs/pidoc.out 2> logs/pidoc.err

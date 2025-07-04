@@ -1,3 +1,6 @@
 
-data/
+data/inputs/
+data/outputs/
 .pidoc-metal
+outputs/
+logs/

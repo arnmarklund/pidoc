@@ -81,7 +81,7 @@ def load_complementary_data(data_dir, filters, split):
 def load_data_chunk(current_chunk_indices, file_path, split, total_samples, filters, subresolution, version):
     #used to have start_index, end_index, instead of current_chunk_indices
     #Luminosities and mass
-    fp      = np.memmap(file_path + f'images_{split}_set_unstd.dat', dtype='float32', mode='r', shape=(total_samples, subresolution, subresolution, 4))
+    fp      = np.memmap(file_path + f'dataset/images_{split}_set_unstd.dat', dtype='float32', mode='r', shape=(total_samples, subresolution, subresolution, 4))
     images = fp[current_chunk_indices].copy()
     del fp  # Close the memory-mapped file
 
@@ -91,7 +91,7 @@ def load_data_chunk(current_chunk_indices, file_path, split, total_samples, filt
 
 
     if 'CNN' in version:
-        fp      = np.memmap(file_path + f'information_{split}_set_unstd.dat', dtype='float32', mode='r', shape=(total_samples, 4))
+        fp      = np.memmap(file_path + f'dataset/information_{split}_set_unstd.dat', dtype='float32', mode='r', shape=(total_samples, 4))
         info    = fp[current_chunk_indices].copy() #only age and distance for now | array to allow for normalisation as it is read only
         del fp 
 

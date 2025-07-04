@@ -133,13 +133,15 @@ class DataGenerator(Sequence):
                 else:
                     raise Warning('bro...')
 
+        self.current_chunk_data = None  
+        self.current_chunk_start = 0   
+
 
     def on_epoch_end(self):
         self.current_chunk_data = None  
         self.current_chunk_start = 0    
         if self.split != 'test':
             np.random.shuffle(self.indices)
-            print('Random shuffle:', self.indices)
         #np.random.shuffle(self.back_indices) #for backgrounds also?
 
     def __call__(self):
@@ -150,22 +152,27 @@ class DataGenerator(Sequence):
                 self.on_epoch_end()
 
     def __len__(self):
-        return int(len(self.indices) / self.batch_size) 
+        print('Check:', len(self.indices), self.batch_size, int(np.ceil(len(self.indices) / self.batch_size)))
+        return int(np.ceil(len(self.indices) / self.batch_size))
 
     def __getitem__(self, index):
-        
-        if self.current_chunk_data is None or (index + 1) * self.batch_size > self.current_chunk_start + self.chunk_size:
+
+        if (self.current_chunk_data is None or (index + 1) *self.batch_size > self.current_chunk_start + self.chunk_size):
             self.load_next_chunk(index)
         
-        #Issue where the indices do not yield a length equal to batchsize 
-        #Once we use a number of images that cannot be divided equally with batch_size: try to skip it
+        #TODO: Pad batch_indices in case batch_size != chunk_indices
+
+
+
+
+        
         if 'CED' in self.version:
             lums, mass  = self.current_chunk_data
         elif 'CNN' in self.version:
             lums, dage = self.current_chunk_data
 
-        background  = self.back[self.back_indices[self.current_chunk_start:self.end_index]]
-        PHOTFLAMS   = self.phot[self.current_chunk_start:self.end_index]
+        background  = self.back[self.back_indices[self.current_chunk_indices]]
+        PHOTFLAMS   = self.phot[self.current_chunk_indices]
         clean_lums  = lums.copy() 
         
 
@@ -206,7 +213,7 @@ class DataGenerator(Sequence):
 
 
         #Standardise the data 
-        lums[...,1]         = (lums[...,1] - self.lum2_stds[0]) / self.lum2_stds[1]
+        lums[...,1]         = (lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
         cols1               = (cols1 - self.col_stds1[0]) / self.col_stds1[1] #normalise colours
         
         mag1                = (mag1 - self.mag_stds1[0]) / self.mag_stds1[1]
@@ -218,14 +225,14 @@ class DataGenerator(Sequence):
             dage[:,1]       = (dage[:,1] - self.dis_stds[0]) / self.dis_stds[1] #distance
 
         elif 'CED' in self.version:
-            clean_lums[...,1]   = (clean_lums[...,1] - self.lum2_stds[0]) / self.lum2_stds[1]
+            clean_lums[...,1]   = (clean_lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
             mass                = (mass - self.mass_stds[0]) / self.mass_stds[1]
 
         if self.filter3 is not None:
             mag3                = (mag3 - self.mag_stds3[0]) / self.mag_stds3[1]
             if 'CED' in self.version:
-                clean_lums[...,0]   = (clean_lums[...,0] - self.lum1_stds[0]) / self.lum1_stds[1]
-                clean_lums[...,2]   = (clean_lums[...,2] - self.lum3_stds[0]) / self.lum3_stds[1]
+                clean_lums[...,0]   = (clean_lums[...,0] - self.lum_stds1[0]) / self.lum_stds1[1]
+                clean_lums[...,2]   = (clean_lums[...,2] - self.lum_stds3[0]) / self.lum_stds3[1]
 
 
         if self.cmdresolution is not None:
@@ -308,19 +315,28 @@ class DataGenerator(Sequence):
         if 'CNN' in self.version:
 
             if self.cmdresolution is not None:
+                
+
 
                 if self.filter3 is not None:
 
-                    if 'CMD12' in self.version:
-                        x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32)) 
-                    elif 'CMD13' in self.version:
-                        x_set = (CMDs1.astype(np.float32), CMDs3.astype(np.float32)) 
-                    elif 'CMD23' in self.version:
-                        x_set = (CMDs2.astype(np.float32), CMDs3.astype(np.float32)) 
+                    if 'CMD+' in self.version:
+                        raise ValueError('Not implemented yet')
                     else:
-                        x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32), CMDs3.astype(np.float32)) #CMDs
+                        if 'CMD12' in self.version:
+                            x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32)) 
+                        elif 'CMD13' in self.version:
+                            x_set = (CMDs1.astype(np.float32), CMDs3.astype(np.float32)) 
+                        elif 'CMD23' in self.version:
+                            x_set = (CMDs2.astype(np.float32), CMDs3.astype(np.float32)) 
+                        else:
+                            x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32), CMDs3.astype(np.float32)) #CMDs
                 else:
-                    x_set = (CMDs1.astype(np.float32)) #CMD
+
+                    if 'CMD+' in self.version:
+                        raise ValueError('Not implemented yet')
+                    else:
+                        x_set = (CMDs1.astype(np.float32)) #CMD
 
                 y_set = dage.astype(np.float32)
 
@@ -376,18 +392,25 @@ class DataGenerator(Sequence):
         self.current_chunk_start = (index * self.batch_size) // self.chunk_size * self.chunk_size
         self.end_index = min(self.current_chunk_start + self.chunk_size, len(self.indices))
         self.current_chunk_indices = self.indices[self.current_chunk_start:self.end_index]
+
+        #If one (typically last) batch doesn't contain enough images, pad it!
+        if len(self.current_chunk_indices) < self.chunk_size:
+            pad_size = self.chunk_size - len(self.current_chunk_indices)
+            
+            pad_indices = np.random.choice(self.indices[:self.current_chunk_start], size=pad_size, replace=False)
+            self.current_chunk_indices = np.concatenate([self.current_chunk_indices, pad_indices])
+
         #print('End indices: ', self.current_chunk_start + self.chunk_size, len(self.indices))
 
         self.current_chunk_data = load_data_chunk(self.current_chunk_indices, self.path, self.split, 
                                                   len(self.indices), self.filters, self.subresolution, 
-                                                  self.version)
-
-
+                                                  self.version)        
+        
 
 def build_sampler(cfg_dset, ngpus = 1):
 
     data_dir        = cfg_dset.data_dir
-    version         = cfg_dset.version
+    version         = cfg_dset.version.upper()
     filters         = cfg_dset.filters
     batch_size      = cfg_dset.batch_size
     chunk_size      = cfg_dset.chunk_size
@@ -409,14 +432,11 @@ def build_sampler(cfg_dset, ngpus = 1):
     else:
         n_val = min(Nval, n_val_set)
 
-    batch_size_tot = ngpus * batch_size
-    chunk_size_tot = ngpus * chunk_size
-
     train_generator = DataGenerator(
         data_dir,
         n_train,
-        batch_size_tot,
-        chunk_size_tot,
+        batch_size,
+        chunk_size,
         "train",
         filters,
         subresolution,
@@ -427,8 +447,8 @@ def build_sampler(cfg_dset, ngpus = 1):
     val_generator = DataGenerator(
         data_dir,
         n_val,
-        batch_size_tot,
-        chunk_size_tot,
+        batch_size,
+        chunk_size,
         "val",
         filters,
         subresolution,
@@ -438,18 +458,59 @@ def build_sampler(cfg_dset, ngpus = 1):
 
 
     #Update these based on the different versions we have!
+    if 'CNN' in version:
 
-    if 'CNN' in version.upper():
 
-        # Define the output signature
-        output_signature = (
-            (
-                tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
-                tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32)   # cols
-            ),
-                tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
-                            )
-    elif 'CED' in version.upper():
+        if cmdresolution is not None:
+
+            if len(filters) == 3:
+
+                if 'CMD+' in version: #Both CMD and flux/colour inputs
+                    raise ValueError('Not implemented yet')
+                else:
+                    if any(f in version for f in ['CMD12', 'CMD13', 'CMD23']):
+
+                        out_sig = (
+                            (
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs1
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs2                            
+                            ),
+                                tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
+                                )
+                    else:
+                        out_sig = (
+                            (
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs1
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs2
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs3
+                            ),
+                                tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
+                                )
+                    
+            elif len(filters) == 2:
+
+                if 'CMD+' in version: #Both CMD and flux/colour inputs
+                    raise ValueError('Not implemented yet')
+                else:
+                    out_sig = (                        
+                            (
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)  # CMDs1
+                                ),  
+                            tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
+                            )                    
+
+
+        else:
+            # Define the output signature
+            out_sig = (
+                (
+                    tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
+                    tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32)   # cols
+                ),
+                    tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
+                    )
+        
+    elif 'CED' in version:
         # Define the output signature
         out_sig = (
             (

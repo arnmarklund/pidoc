@@ -1,19 +1,18 @@
     
     
-data_dir      : /home2020/home/observatoire/marklund/pidoc/NewDataset/
+data_dir      : data/inputs/
 version       : CNN_CMD_1       #Used for generating correct data
 
 filters       :                 #Should be in increasing order.
-  - F336W
   - F475W
   - F814W
 
-batch_size    : 32
+batch_size    : 16
 chunk_size    :                 #If None/null set to be equal to batch_size
 
 #If not set, we use all available images
-n_train_set   : 
-n_val_set     : 
+n_train_set   : 10000
+n_val_set     : 2500
 
 subresolution : 300
 cmdresolution : 64              #128 and 256 are also possible

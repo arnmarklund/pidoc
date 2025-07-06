@@ -416,14 +416,15 @@ def network_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
     input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))
     
 
-    if ver > 2:
+    if ver == 3:
+        input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))
         input_CMDs3 = Input(shape=(cmdresolution, cmdresolution, 3))
         cnn_outputs = CNN_CMD((input_CMDs1, input_CMDs2, input_CMDs3), dp) 
         
         model   = Model(inputs  = [input_CMDs1, input_CMDs2, input_CMDs3],
                         outputs =  cnn_outputs)
 
-    elif ver > 1:
+    elif ver == 2:
         input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))
         cnn_outputs = CNN_CMD((input_CMDs1, input_CMDs2), dp) 
 

@@ -88,14 +88,18 @@ class DataGenerator(Sequence):
             standard_info   = np.load(self.path+'dataset/standardising_dage.npy')
             self.age_stds   = standard_info[0]
             self.dis_stds   = standard_info[1]
+            print('Stds age and distan ', standard_info)
         
         if self.cmdresolution is not None:
+
             if self.cmdresolution == 64:
                 move_index  = 0
             elif self.cmdresolution == 128:
                 move_index  = 3
             elif self.cmdresolution == 256:
                 move_index  = 6
+            else:
+                raise ValueError('CMD resolution needs to be either 64, 128 or 256 but is:', self.cmdresolution)
 
             if self.filter3 is not None:
                 #F336W - F475W
@@ -133,6 +137,8 @@ class DataGenerator(Sequence):
                 else:
                     raise Warning('bro...')
 
+        self.current_chunk_data = None  
+        self.current_chunk_start = 0   
 
     def on_epoch_end(self):
         self.current_chunk_data = None  
@@ -154,8 +160,9 @@ class DataGenerator(Sequence):
 
     def __getitem__(self, index):
         
-        if self.current_chunk_data is None or (index + 1) * self.batch_size > self.current_chunk_start + self.chunk_size:
+        if (self.current_chunk_data is None or (index + 1) *self.batch_size > self.current_chunk_start + self.chunk_size):
             self.load_next_chunk(index)
+        
         
         #Issue where the indices do not yield a length equal to batchsize 
         #Once we use a number of images that cannot be divided equally with batch_size: try to skip it
@@ -164,8 +171,8 @@ class DataGenerator(Sequence):
         elif 'CNN' in self.version:
             lums, dage = self.current_chunk_data
 
-        background  = self.back[self.back_indices[self.current_chunk_start:self.end_index]]
-        PHOTFLAMS   = self.phot[self.current_chunk_start:self.end_index]
+        background  = self.back[self.back_indices[self.current_chunk_indices]]
+        PHOTFLAMS   = self.phot[self.current_chunk_indices]
         clean_lums  = lums.copy() 
         
 
@@ -206,26 +213,37 @@ class DataGenerator(Sequence):
 
 
         #Standardise the data 
-        lums[...,1]         = (lums[...,1] - self.lum2_stds[0]) / self.lum2_stds[1]
-        cols1               = (cols1 - self.col_stds1[0]) / self.col_stds1[1] #normalise colours
+        if self.filter3 is not None:
+            lums_std = lums.copy()
+            lums_std[...,1] = (lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
+        else:
+            lums_std            = (lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
         
-        mag1                = (mag1 - self.mag_stds1[0]) / self.mag_stds1[1]
-        mag2                = (mag2 - self.mag_stds2[0]) / self.mag_stds2[1]
+        cols1_std               = (cols1 - self.col_stds1[0]) / self.col_stds1[1] #normalise colours
+        
+        mag1_std                = (mag1 - self.mag_stds1[0]) / self.mag_stds1[1]
+        mag2_std                = (mag2 - self.mag_stds2[0]) / self.mag_stds2[1]
         
 
         if 'CNN' in self.version:
-            dage[:,0]       = (dage[:,0] - self.age_stds[0]) / self.age_stds[1] #age
-            dage[:,1]       = (dage[:,1] - self.dis_stds[0]) / self.dis_stds[1] #distance
+            #BUG: FOR EPOCH 1, THE FIRST BATCH GIVES DOUBLE STANDARDISED VALUES
+            print('\n Ages:', np.mean(dage[:,0]))
+            print('\n Distances:', np.mean(dage[:,1]))
+            dage_std    = dage.copy()
+            dage_std[:,0] = (dage[:,0] - self.age_stds[0]) / self.age_stds[1] #age
+            dage_std[:,1] = (dage[:,1] - self.dis_stds[0]) / self.dis_stds[1] #distance
 
         elif 'CED' in self.version:
-            clean_lums[...,1]   = (clean_lums[...,1] - self.lum2_stds[0]) / self.lum2_stds[1]
-            mass                = (mass - self.mass_stds[0]) / self.mass_stds[1]
+            clean_lums_std = clean_lums.copy() #Treat it the same as lums_std???
+
+            clean_lums_std[...,1]   = (clean_lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
+            mass_std                = (mass - self.mass_stds[0]) / self.mass_stds[1]
 
         if self.filter3 is not None:
-            mag3                = (mag3 - self.mag_stds3[0]) / self.mag_stds3[1]
+            mag3_std = (mag3 - self.mag_stds3[0]) / self.mag_stds3[1]
             if 'CED' in self.version:
-                clean_lums[...,0]   = (clean_lums[...,0] - self.lum1_stds[0]) / self.lum1_stds[1]
-                clean_lums[...,2]   = (clean_lums[...,2] - self.lum3_stds[0]) / self.lum3_stds[1]
+                clean_lums_std[...,0] = (clean_lums[...,0] - self.lum_stds1[0]) / self.lum_stds1[1]
+                clean_lums_std[...,2] = (clean_lums[...,2] - self.lum_stds3[0]) / self.lum_stds3[1]
 
 
         if self.cmdresolution is not None:
@@ -245,20 +263,30 @@ class DataGenerator(Sequence):
                 CMDs2[...,1]    = (CMDs2[...,1] - self.col_stds2[0]) / self.col_stds2[1] #Colours
                 CMDs2[...,2]    = (CMDs2[...,2] - self.mag_stds2[0]) / self.mag_stds2[1] #Magnitudes
                 
-                cols2           = (cols2 - self.col_stds2[0]) / self.col_stds2[1]
+                cols2_std           = (cols2 - self.col_stds2[0]) / self.col_stds2[1]
                 
                 #F475W - F814W
                 CMDs3[...,0]    = (CMDs3[...,0] - self.CMD_stds3[0]) / self.CMD_stds3[1] #Counts
                 CMDs3[...,1]    = (CMDs3[...,1] - self.col_stds3[0]) / self.col_stds3[1] #Colours
                 CMDs3[...,2]    = (CMDs3[...,2] - self.mag_stds3[0]) / self.mag_stds3[1] #Magnitudes
 
-                cols3           = (cols3 - self.col_stds3[0]) / self.col_stds3[1]
+                cols3_std           = (cols3 - self.col_stds3[0]) / self.col_stds3[1]
                 
             else:
                 CMDs1 = hist2d_it(cols1, mag1, self.CMDbins1, self.cmdresolution)
                 CMDs1[...,0]    = (CMDs1[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1] #Counts
                 CMDs1[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
                 CMDs1[...,2]    = (CMDs1[...,2] - self.mag_stds1[0]) / self.mag_stds1[1] #Magnitudes
+
+
+
+        print('Bug searching')
+        for i in range(3):
+            print(f'\n CMDs1[...,{i}]:', np.mean(CMDs1[...,i]))
+            print(f'\n CMDs2[...,{i}]:', np.mean(CMDs2[...,i]))
+            print(f'\n CMDs3[...,{i}]:', np.mean(CMDs3[...,i]))
+        
+        
 
 
         #Gaussian smoothing
@@ -272,29 +300,29 @@ class DataGenerator(Sequence):
         if self.split != 'test' and 'CED' in self.version:
             rots = np.random.choice(4, mass.shape[0])
             for i in rots:
-                clean_lums[i,...,1] = np.rot90(clean_lums[i,...,1], rots[i])
-                lums[i,...,1]       = np.rot90(lums[i,...,1], rots[i])
+                clean_lums_std[i,...,1] = np.rot90(clean_lums_std[i,...,1], rots[i])
                 
-                mag2[i]             = np.rot90(mag2[i], rots[i])
-                cols1[i]            = np.rot90(cols1[i], rots[i])
+                mag2_std[i]             = np.rot90(mag2_std[i], rots[i])
+                cols1_std[i]            = np.rot90(cols1_std[i], rots[i])
                 
-                mass[i]             = np.rot90(mass[i], rots[i])
+                mass_std[i]             = np.rot90(mass_std[i], rots[i])
 
                 #Rotate all filters if necessary
                 if self.filter3 is not None:                            
                     if self.cmdresolution is not None:
-                        mag1[i]             = np.rot90(mag1[i], rots[i])
-                        mag3[i]             = np.rot90(mag3[i], rots[i])
+                        mag1_std[i]             = np.rot90(mag1_std[i], rots[i])
+                        mag3_std[i]             = np.rot90(mag3_std[i], rots[i])
 
-                    clean_lums[i,...,0] = np.rot90(clean_lums[i,...,0], rots[i])
-                    clean_lums[i,...,2] = np.rot90(clean_lums[i,...,2], rots[i])
+                    clean_lums_std[i,...,0] = np.rot90(clean_lums_std[i,...,0], rots[i])
+                    clean_lums_std[i,...,2] = np.rot90(clean_lums_std[i,...,2], rots[i])
                     
-                    lums[i,...,0]       = np.rot90(lums[i,...,0], rots[i])
-                    lums[i,...,2]       = np.rot90(lums[i,...,2], rots[i])
+                    lums_std[i,...,0]       = np.rot90(lums_std[i,...,0], rots[i])
+                    lums_std[i,...,2]       = np.rot90(lums_std[i,...,2], rots[i])
         
-                    cols2[i]             = np.rot90(cols2[i], rots[i])
-                    cols3[i]             = np.rot90(cols3[i], rots[i])
-
+                    cols2_std[i]             = np.rot90(cols2_std[i], rots[i])
+                    cols3_std[i]             = np.rot90(cols3_std[i], rots[i])
+                else:
+                    lums_std[i]             = np.rot90(lums_std[i], rots[i])
 
 
 
@@ -320,9 +348,9 @@ class DataGenerator(Sequence):
                     else:
                         x_set = (CMDs1.astype(np.float32), CMDs2.astype(np.float32), CMDs3.astype(np.float32)) #CMDs
                 else:
-                    x_set = (CMDs1.astype(np.float32)) #CMD
+                    x_set = (CMDs1.astype(np.float32))  #CMD
 
-                y_set = dage.astype(np.float32)
+                y_set = dage_std.astype(np.float32)         #age and distance
 
             else:
                 raise ValueError('Not implemented yet')
@@ -334,8 +362,8 @@ class DataGenerator(Sequence):
                 
                 if self.filter3 is not None: #Give everything
 
-                    mags_all = np.concatenate([mag1[...,None] , mag2[...,None] , mag3[...,None]] , axis=-1)
-                    cols_all = np.concatenate([cols1[...,None], cols2[...,None], cols2[...,None]], axis=-1)
+                    mags_all = np.concatenate([mag1_std[...,None] , mag2_std[...,None] , mag3_std[...,None]] , axis=-1)
+                    cols_all = np.concatenate([cols1_std[...,None], cols2_std[...,None], cols2_std[...,None]], axis=-1)
                     CMDs_all = np.concatenate([CMDs1[...,None], CMDs2[...,None], CMDs3[...,None]], axis=-1)
                     
                     x_set = (mags_all.astype(np.float32),                                                   #filters + colours + CMDs
@@ -344,31 +372,33 @@ class DataGenerator(Sequence):
                 
                 else:
                 
-                    x_set = (mag2.astype(np.float32), cols1.astype(np.float32), CMDs1.astype(np.float32))   #filter2 + colour + CMD
+                    x_set = (mag2_std.astype(np.float32), cols1_std.astype(np.float32), CMDs1.astype(np.float32))   #filter2 + colour + CMD
 
             else:
 
                 if self.filter3 is not None:
 
-                    cols_all = np.concatenate([cols1[...,None], cols2[...,None], cols2[...,None]], axis=-1)
-                    x_set = (lums.astype(np.float32), cols_all.astype(np.float32))                          #filters + colours
+                    cols_all = np.concatenate([cols1_std[...,None], cols2_std[...,None], cols2_std[...,None]], axis=-1)
+                    x_set = (lums_std.astype(np.float32), cols_all.astype(np.float32))                          #filters + colours
 
                 else:
 
-                    x_set = (lums[...,1].astype(np.float32), cols1.astype(np.float32))                      #filter2 + colour
+                    x_set = (lums_std[...,1].astype(np.float32), cols1_std.astype(np.float32))                      #filter2 + colour
             
             if self.filter3 is not None:
 
-                y_set = np.concatenate([mass[...,np.newaxis].astype(np.float32), 
-                                        clean_lums[...,np.newaxis].astype(np.float32)], axis=-1)            #All filters
+                y_set = np.concatenate([mass_std[...,np.newaxis].astype(np.float32), 
+                                        clean_lums_std[...,np.newaxis].astype(np.float32)], axis=-1)            #All filters
             
             else:
             
-                y_set = np.concatenate([mass[...,np.newaxis].astype(np.float32), 
-                                        clean_lums[...,1,np.newaxis].astype(np.float32)], axis=-1)          #Filter2
+                y_set = np.concatenate([mass_std[...,np.newaxis].astype(np.float32), 
+                                        clean_lums_std[...,1,np.newaxis].astype(np.float32)], axis=-1)          #Filter2
 
 
-    
+        #print('\n x_set:', x_set)
+        #print('\n y_set:', y_set)
+
         return x_set, y_set
 
 
@@ -376,11 +406,19 @@ class DataGenerator(Sequence):
         self.current_chunk_start = (index * self.batch_size) // self.chunk_size * self.chunk_size
         self.end_index = min(self.current_chunk_start + self.chunk_size, len(self.indices))
         self.current_chunk_indices = self.indices[self.current_chunk_start:self.end_index]
+
+        #If one (typically last) batch doesn't contain enough images, pad it!
+        if len(self.current_chunk_indices) < self.chunk_size:
+            pad_size = self.chunk_size - len(self.current_chunk_indices)
+            
+            pad_indices = np.random.choice(self.indices[:self.current_chunk_start], size=pad_size, replace=False)
+            self.current_chunk_indices = np.concatenate([self.current_chunk_indices, pad_indices])
+
         #print('End indices: ', self.current_chunk_start + self.chunk_size, len(self.indices))
 
         self.current_chunk_data = load_data_chunk(self.current_chunk_indices, self.path, self.split, 
                                                   len(self.indices), self.filters, self.subresolution, 
-                                                  self.version)
+                                                  self.version)        
 
 
 
@@ -412,6 +450,9 @@ def build_sampler(cfg_dset, ngpus = 1):
     batch_size_tot = ngpus * batch_size
     chunk_size_tot = ngpus * chunk_size
 
+    print('batch_size_tot', batch_size_tot)
+    print('chunk_size_tot', chunk_size_tot)
+
     train_generator = DataGenerator(
         data_dir,
         n_train,
@@ -439,16 +480,58 @@ def build_sampler(cfg_dset, ngpus = 1):
 
     #Update these based on the different versions we have!
 
-    if 'CNN' in version.upper():
+    if 'CNN' in version:
 
-        # Define the output signature
-        output_signature = (
-            (
-                tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
-                tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32)   # cols
-            ),
-                tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
-                            )
+
+        if cmdresolution is not None:
+
+            if len(filters) == 3:
+
+                if 'CMD+' in version: #Both CMD and flux/colour inputs
+                    raise ValueError('Not implemented yet')
+                else:
+                    if any(f in version for f in ['CMD12', 'CMD13', 'CMD23']):
+
+                        out_sig = (
+                            (
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs1
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs2                            
+                            ),
+                                tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
+                                )
+                    else:
+                        out_sig = (
+                            (
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs1
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs2
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs3
+                            ),
+                                tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
+                                )
+                    
+            elif len(filters) == 2:
+
+                if 'CMD+' in version: #Both CMD and flux/colour inputs
+                    raise ValueError('Not implemented yet')
+                else:
+                    out_sig = (                        
+                            (
+                                tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)  # CMDs1
+                                ),  
+                            tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
+                            )                    
+
+
+        else:
+            # Define the output signature
+            out_sig = (
+                (
+                    tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
+                    tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32)   # cols
+                ),
+                    tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
+                    )
+            
     elif 'CED' in version.upper():
         # Define the output signature
         out_sig = (
@@ -468,16 +551,17 @@ def build_sampler(cfg_dset, ngpus = 1):
             ),  # {"Out": tf.TensorSpec(shape=(None,2), dtype=tf.float32)}
         )
 
+    return train_generator, val_generator
     # Create the dataset
-    train_sampler = tf.data.Dataset.from_generator(
-        train_generator, output_signature=out_sig
-    )
+    #train_sampler = tf.data.Dataset.from_generator(
+    #    train_generator, output_signature=out_sig
+    #)
 
-    val_sampler = tf.data.Dataset.from_generator(
-        val_generator, output_signature=out_sig
-    )
+    #val_sampler = tf.data.Dataset.from_generator(
+    #    val_generator, output_signature=out_sig
+    #)
 
-    return train_sampler, val_sampler
+    #return train_sampler, val_sampler
 
 
 

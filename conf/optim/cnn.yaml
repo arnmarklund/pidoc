@@ -9,12 +9,11 @@ loss_fn       :
 loss_weight   : 0.5
 dropout_rate  : 0.1
 lr            : 0.001
-metrics:
-  - coeff_determination
-  - age_coeff_determination
-  - dis_coeff_determination
-  - age_loss
-  - dis_loss
+metrics:                            #coeff_determination       
+  - age_coeff_determination           #AgeCoeffDetermination  or age_coeff_determination
+  - dis_coeff_determination           #DisCoeffDetermination  or dis_coeff_determination
+  - age_loss                   #AgeLossMetric          or age_loss
+  - dis_loss                   #DisLossMetric          or dis_loss
 
 # Early stopping
 es_patience: 100000  # equivalent to no early stopping (for now)

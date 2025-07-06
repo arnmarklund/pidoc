@@ -6,6 +6,8 @@ from keras.models import Model
 from keras.applications.vgg16 import VGG16  # Only needed if you use VGG16
 
 
+import tensorflow as tf
+
 def mse(y_true, y_pred):
     return keras.losses.mean_squared_error(y_true, y_pred)
 
@@ -72,18 +74,27 @@ def mass_coeff_determination(y_true, y_pred, eps=1e-8):
 
 @keras.saving.register_keras_serializable()
 def age_coeff_determination(y_true, y_pred, eps=1e-8):
-
+    tf.print("AGE Y_TRUE", y_true[...,0], summarize=10)
+    tf.print("AGE Y_PRED", y_pred[...,0], summarize=10)
     # kind of accuracy metric for regression problems : see Gillet+19
     SS_res = keras.ops.sum(keras.ops.square(y_true[...,0] - y_pred[...,0]))
     SS_tot = keras.ops.sum(keras.ops.square(y_true[...,0] - keras.ops.mean(y_true[...,0])))
+
+    tf.print("SS_res:", SS_res)
+    tf.print("SS_tot:", SS_tot)
+
 
     return 1.0 - SS_res / (SS_tot + eps)
 
 @keras.saving.register_keras_serializable()
 def dis_coeff_determination(y_true, y_pred, eps=1e-8):
+    tf.print("DIS Y_TRUE", y_true[...,1], summarize=10)
+    tf.print("DIS Y_PRED", y_pred[...,1], summarize=10)
     # kind of accuracy metric for regression problems : see Gillet+19
     SS_res = keras.ops.sum(keras.ops.square(y_true[...,1] - y_pred[...,1]))
     SS_tot = keras.ops.sum(keras.ops.square(y_true[...,1] - keras.ops.mean(y_true[...,1])))
+    tf.print("SS_res:", SS_res)
+    tf.print("SS_tot:", SS_tot)
 
     return 1.0 - SS_res / (SS_tot + eps)
 
@@ -96,14 +107,6 @@ def flux_loss(y_true, y_pred):
     return keras.losses.mean_squared_error(y_true[...,1], y_pred[...,1])
 
 @keras.saving.register_keras_serializable()
-def age_loss(y_true, y_pred):
-    return keras.losses.mean_squared_error(y_true[...,0], y_pred[...,0])
-
-@keras.saving.register_keras_serializable()
-def dis_loss(y_true, y_pred):
-    return keras.losses.mean_squared_error(y_true[...,1], y_pred[...,1])
-
-@keras.saving.register_keras_serializable()
 def combined_loss(y_true, y_pred, weight = 0.5):
     flux_loss_ = flux_loss(y_true, y_pred)
     mass_loss_ = mass_loss(y_true, y_pred)
@@ -111,6 +114,19 @@ def combined_loss(y_true, y_pred, weight = 0.5):
     combined = weight*mass_loss_ + (1 - weight) * flux_loss_
 
     return combined
+
+
+@keras.saving.register_keras_serializable()
+def age_loss(y_true, y_pred):
+    age_mse = keras.losses.mean_squared_error(y_true[...,0], y_pred[...,0])
+    tf.print("age_loss:", age_mse)
+    return age_mse
+
+@keras.saving.register_keras_serializable()
+def dis_loss(y_true, y_pred):
+    dis_mse = keras.losses.mean_squared_error(y_true[...,1], y_pred[...,1])
+    tf.print("dis_loss:", dis_mse)
+    return dis_mse
 
 @keras.saving.register_keras_serializable()
 def combined_loss_dage(y_true, y_pred, weight = 0.5):
@@ -120,3 +136,103 @@ def combined_loss_dage(y_true, y_pred, weight = 0.5):
     combined = weight*age_loss_ + (1 - weight) * dis_loss_
 
     return combined
+
+
+
+
+
+#Classes
+
+
+@keras.saving.register_keras_serializable()
+class AgeLossMetric(keras.metrics.Metric):
+    def __init__(self, name='age_loss', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.loss_fn = keras.losses.MeanSquaredError()
+        self.total = self.add_weight(name='total', initializer='zeros')
+        self.count = self.add_weight(name='count', initializer='zeros')
+
+    def update_state(self, y_true, y_pred, sample_weight=None):
+        loss = self.loss_fn(y_true[..., 0], y_pred[..., 0])
+        self.total.assign_add(loss)
+        self.count.assign_add(1.0)
+
+    def result(self):
+        return self.total / (self.count + keras.backend.epsilon())
+
+    def reset_states(self):
+        self.total.assign(0.0)
+        self.count.assign(0.0)
+
+@keras.saving.register_keras_serializable()
+class DisLossMetric(keras.metrics.Metric):
+    def __init__(self, name='dis_loss', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.loss_fn = keras.losses.MeanSquaredError()
+        self.total = self.add_weight(name='total', initializer='zeros')
+        self.count = self.add_weight(name='count', initializer='zeros')
+
+    def update_state(self, y_true, y_pred, sample_weight=None):
+        loss = self.loss_fn(y_true[..., 1], y_pred[..., 1])
+        self.total.assign_add(loss)
+        self.count.assign_add(1.0)
+
+    def result(self):
+        return self.total / (self.count + keras.backend.epsilon())
+
+    def reset_states(self):
+        self.total.assign(0.0)
+        self.count.assign(0.0)
+
+@keras.saving.register_keras_serializable()
+class AgeCoeffDetermination(keras.metrics.Metric):
+    def __init__(self, name='age_coeff_determination', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.ss_res = self.add_weight(name='ss_res', initializer='zeros')
+        self.ss_tot = self.add_weight(name='ss_tot', initializer='zeros')
+
+    def update_state(self, y_true, y_pred, sample_weight=None):
+        y_true_dis = y_true[..., 0]
+        y_pred_dis = y_pred[..., 0]
+        mean_true = tf.reduce_mean(y_true_dis)
+
+        ss_res_batch = tf.reduce_sum(tf.square(y_true_dis - y_pred_dis))
+        ss_tot_batch = tf.reduce_sum(tf.square(y_true_dis - mean_true))
+
+        self.ss_res.assign_add(ss_res_batch)
+        self.ss_tot.assign_add(ss_tot_batch)
+
+    def result(self):
+        eps = 1e-8
+        return 1.0 - self.ss_res / (self.ss_tot + eps)
+
+    def reset_states(self):
+        self.ss_res.assign(0.0)
+        self.ss_tot.assign(0.0)
+
+
+@keras.saving.register_keras_serializable()
+class DisCoeffDetermination(keras.metrics.Metric):
+    def __init__(self, name='dis_coeff_determination', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.ss_res = self.add_weight(name='ss_res', initializer='zeros')
+        self.ss_tot = self.add_weight(name='ss_tot', initializer='zeros')
+
+    def update_state(self, y_true, y_pred, sample_weight=None):
+        y_true_dis = y_true[..., 1]
+        y_pred_dis = y_pred[..., 1]
+        mean_true = tf.reduce_mean(y_true_dis)
+
+        ss_res_batch = tf.reduce_sum(tf.square(y_true_dis - y_pred_dis))
+        ss_tot_batch = tf.reduce_sum(tf.square(y_true_dis - mean_true))
+
+        self.ss_res.assign_add(ss_res_batch)
+        self.ss_tot.assign_add(ss_tot_batch)
+
+    def result(self):
+        eps = 1e-8
+        return 1.0 - self.ss_res / (self.ss_tot + eps)
+
+    def reset_states(self):
+        self.ss_res.assign(0.0)
+        self.ss_tot.assign(0.0)

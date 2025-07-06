@@ -2,7 +2,7 @@
 #SBATCH --job-name=CED1.0.0
 ##SBATCH --partition=publicgpu
 #SBATCH -p grantgpu -A g2024a281g
-#SBATCH -t 00:59:00
+#SBATCH -t 23:59:00
 #SBATCH -N 1
 #SBATCH --constraint=gpudp
 ##SBATCH --constraint="gpuh100|gpua100|gpuv100"

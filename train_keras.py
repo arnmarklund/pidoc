@@ -22,7 +22,7 @@ from functools import partial, update_wrapper
 from helpers.generator import build_sampler
 import helpers.models as models
 import helpers.utils as utils
-import helpers.eval as eval
+import helpers.eval as pidoc_eval
 
 @hydra.main(config_path="conf", config_name="config", version_base=None)
 def train(cfg: DictConfig):
@@ -85,7 +85,7 @@ def train(cfg: DictConfig):
     else:
         curr_version = cfg.resume_version
     curr_exp_dir = os.path.join(out_dir, "version_" + str(curr_version))
-    
+    utils.create_dir(curr_exp_dir)
 
     last_model_path = os.path.join(curr_exp_dir, "last-model.keras")
     best_model_path = os.path.join(curr_exp_dir, "best-model.keras")
@@ -104,7 +104,7 @@ def train(cfg: DictConfig):
         train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
 
         # Instanciate the model
-        if cfg_dset.nstart > 0 and os.path.exists(last_model_path):
+        if cfg.resume_version is not None and os.path.exists(last_model_path):
             # If resume training, load model and get the epoch number from which resuming
             model : keras.Model = keras.saving.load_model(last_model_path)
             initial_epoch = cfg_optim.nstart + 1
@@ -114,9 +114,9 @@ def train(cfg: DictConfig):
             # otherwise instanciate the model from scratch
             print("Instanciate model")
             
-            NN_model = getattr(models, cfg_model.model)
+            NN_model_fn = getattr(models, cfg_model.model)
 
-            if "cmdresolution" in inspect.signature(NN_model).parameters:
+            if "cmdresolution" in inspect.signature(NN_model_fn).parameters:
                 
                 if len(cfg_dset.filters) > 2:
                     if any(f in cfg_dset.version for f in ['CMD12', 'CMD13', 'CMD23']):
@@ -126,48 +126,63 @@ def train(cfg: DictConfig):
                 else:
                     ver = 1
 
-                if "subresolution" in inspect.signature(NN_model).parameters:
-                    NN_model = partial( cfg_dset.subresolution, 
+                if "subresolution" in inspect.signature(NN_model_fn).parameters:
+                    NN_model = partial( NN_model_fn,
+                                        cfg_dset.subresolution, 
                                         cfg_dset.cmdresolution,
                                         cfg_optim.dropout_rate,
                                         ver)
                 else:
-                    NN_model = partial( cfg_dset.cmdresolution,
+                    NN_model = partial( NN_model_fn,
+                                        cfg_dset.cmdresolution,
                                         cfg_optim.dropout_rate,
                                         ver)
             else:
-                NN_model = partial( cfg_dset.subresolution,
+                NN_model = partial( NN_model_fn,
+                                    cfg_dset.subresolution,
                                     cfg_optim.dropout_rate,
-                                    ver)                                    
+                                    ver = 1)                                    
 
                 update_wrapper(NN_model, getattr(models, cfg_model.model))
-                
+                    
 
 
-            model : keras.Model = NN_model(cfg_dset.subresolution, cfg_optim.dropout_rate)
-            initial_epoch = 0
+        model : keras.Model = NN_model()
+        initial_epoch = 0
 
         model.summary()
 
         # Optimizer and model compilation with losses / val metrics
         losses, metrics = [], []
         for l in cfg_optim.loss_fn:
-            loss_fn = getattr(eval, l)
+            loss_fn = getattr(pidoc_eval, l)
             
             # Check if 'weight' is a parameter in the function signature
             if "weight" in inspect.signature(loss_fn).parameters:
                 loss_fn = partial(loss_fn, weight=cfg_optim.loss_weight)
-                update_wrapper(loss_fn, getattr(eval, l))
+                update_wrapper(loss_fn, getattr(pidoc_eval, l))
                 
             losses.append(loss_fn)
 
         for m in cfg_optim.metrics:
-            metrics.append(getattr(eval, m))
+            
+            metric_fn = getattr(pidoc_eval, m)
 
+            if inspect.isclass(metric_fn):
+                metric_fn = metric_fn()
+
+            metrics.append(metric_fn)
+
+        if len(losses) != len(metrics):
+            if len(losses) == 1:
+                losses = losses[0]
+            else:
+                raise ValueError(f'Shape mismatch between losses ({len(losses)}), and metrics ({len(metrics)}) \n',
+                                    'Alternatively specify only one loss')
 
         adam = keras.optimizers.Adam(learning_rate=cfg_optim.lr)
         model.compile(optimizer=adam, loss=losses, metrics=metrics)
-
+        print(losses, metrics)
         # Most recent / last model checkpoint
         last_model_callback = keras.callbacks.ModelCheckpoint(
             filepath=last_model_path, save_weights_only=False, save_best_only=False
@@ -188,6 +203,18 @@ def train(cfg: DictConfig):
 
         csv_logger = keras.callbacks.CSVLogger(csv_log_path, separator=",", append=True)
 
+
+        print(train_sampler)
+        print(cfg_optim.epochs)
+        print(cfg.verbose)
+        print(last_model_callback)
+        print(best_model_callback)
+        print(csv_logger)
+        print(es_callback)
+        print(val_sampler)
+        print(initial_epoch)
+        
+        
         # Fit
         model.fit(
             train_sampler,
@@ -197,11 +224,10 @@ def train(cfg: DictConfig):
                 last_model_callback,
                 best_model_callback,
                 csv_logger,
-                es_callback,
-            ],
-            shuffle=True,
+                es_callback],
+            #shuffle=False,
             validation_data=val_sampler,
-            initial_epoch=initial_epoch,
+            initial_epoch=initial_epoch
         )
 
     end_time = time.time()

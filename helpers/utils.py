@@ -1,6 +1,7 @@
 import os
 import numpy as np
 
+from pandas import read_csv, errors
 from omegaconf import OmegaConf
 from scipy.ndimage import gaussian_filter
 
@@ -28,9 +29,12 @@ def create_dir(dir_path):
 
 def get_current_version_dir(exp_dir):
     if os.path.exists(exp_dir):
-        exp_dirs = os.listdir(exp_dir)
-        versions = [int(k.replace("version_", "")) for k in exp_dirs if "version_" in k]
-        curr_version = max(versions) + 1 if versions else 0
+        try:
+            epochs = read_csv(os.path.join(exp_dir, 'training-log.csv'))
+            versions = epochs['epoch']
+            curr_version = max(versions) + 1 if versions else 0
+        except FileNotFoundError and errors.EmptyDataError:
+            curr_version = 0
     else:
         curr_version = 0
         
@@ -57,11 +61,12 @@ def load_complementary_data(data_dir, filters, split):
     
     track               = np.loadtxt(os.path.join(data_dir, 'tracker.dat')) #File is not limited to filter1 and filter2
 
-    train_back_indices  = np.loadtxt(os.path.join(data_dir,'dataset/indices_train_back.dat')).astype(np.int64) #Defined in NewDataset/dataset/tests.ipynb
+    if split != 'create':
+        train_back_indices  = np.loadtxt(os.path.join(data_dir,'dataset/indices_train_back.dat')).astype(np.int64) #Defined in NewDataset/dataset/tests.ipynb
     
-    val_back_indices    = np.loadtxt(os.path.join(data_dir,'dataset/indices_val_back.dat')).astype(np.int64)
+        val_back_indices    = np.loadtxt(os.path.join(data_dir,'dataset/indices_val_back.dat')).astype(np.int64)
     
-    test_back_indices   = np.loadtxt(os.path.join(data_dir,'dataset/indices_test_back.dat')).astype(np.int64)
+        test_back_indices   = np.loadtxt(os.path.join(data_dir,'dataset/indices_test_back.dat')).astype(np.int64)
     
     if split is None:
         indices = (train_back_indices, val_back_indices, test_back_indices)
@@ -71,6 +76,8 @@ def load_complementary_data(data_dir, filters, split):
         indices = val_back_indices
     elif split.lower() == 'test':
         indices = test_back_indices
+    elif split == 'create':
+        indices = None
 
     get_inds = [inds[f.upper()] for f in filters]
 
@@ -81,7 +88,7 @@ def load_complementary_data(data_dir, filters, split):
 def load_data_chunk(current_chunk_indices, file_path, split, total_samples, filters, subresolution, version):
     #used to have start_index, end_index, instead of current_chunk_indices
     #Luminosities and mass
-    fp      = np.memmap(file_path + f'dataset/images_{split}_set_unstd.dat', dtype='float32', mode='r', shape=(total_samples, subresolution, subresolution, 4))
+    fp      = np.memmap(os.path.join(file_path , f'dataset/images_{split}_set_unstd.dat'), dtype='float32', mode='r', shape=(total_samples, subresolution, subresolution, 4))
     images = fp[current_chunk_indices].copy()
     del fp  # Close the memory-mapped file
 
@@ -91,7 +98,7 @@ def load_data_chunk(current_chunk_indices, file_path, split, total_samples, filt
 
 
     if 'CNN' in version:
-        fp      = np.memmap(file_path + f'dataset/information_{split}_set_unstd.dat', dtype='float32', mode='r', shape=(total_samples, 4))
+        fp      = np.memmap(os.path.join(file_path, f'dataset/information_{split}_set_unstd.dat'), dtype='float32', mode='r', shape=(total_samples, 4))
         info    = fp[current_chunk_indices].copy() #only age and distance for now | array to allow for normalisation as it is read only
         del fp 
 
@@ -104,6 +111,15 @@ def load_data_chunk(current_chunk_indices, file_path, split, total_samples, filt
     return lums, outp 
 
 
+def Lsun2ergs(GC, filters = ['F336W', 'F475W', 'F814W']):
+    newGC_cps   = np.zeros_like(GC)
+    for i,f in enumerate(filters):
+        #Step 1: Convert GC into e-/s
+        
+        GlobC = (GC[...,i]*u.Lsun / u.kpc**2).to(u.erg/u.cm**2/u.s)
+        newGC_cps[...,i] = GlobC.value
+
+    return newGC_cps
 
 def noise_the_GC(masks, GC, background, transmission_curve, PHOTFLAM, filters = ['F336W', 'F475W', 'F814W']):
     rng = np.random.default_rng(seed=20000912)
@@ -220,5 +236,114 @@ def hist2d_it(col, mag, CMDbins, N = 64):
         
     return hists2d
 
-def model_setup(cfg, verbose = True):
-    print(OmegaConf.to_yaml(cfg))
+
+def prep_data(images, info, filters, cmdresolution, smooth = True):
+
+    # Prep observations into units used for piDOC 
+    # not standardised in this function, but constants part of output
+    
+    GCs = images.copy()
+    mag = {}
+    
+    filters = [f.upper() for f in filters]
+    
+    #Load standardisation constants
+    standardise_imgs = np.load('/home2020/home/observatoire/marklund/pidoc/NewDataset/dataset/standardising.npy')
+    standardise_dage = np.load('/home2020/home/observatoire/marklund/pidoc/NewDataset/dataset/standardising_dage.npy')
+
+    if cmdresolution == 64:
+        move_index = 0
+    elif cmdresolution == 128:
+        move_index = 3
+    elif cmdresolution == 256:
+        move_index = 6
+    
+    lums_stds   = standardise_imgs[:3]
+    mag_stds    = standardise_imgs[7:10]
+    mass_stds   = standardise_imgs[3]
+    age_stds    = standardise_dage[0]
+    dis_stds    = standardise_dage[1]
+
+    if len(filters) == 3:
+        #F336W - F475W
+        col_stds1   = standardise_imgs[4]
+        CMD_stds1   = standardise_imgs[10+move_index] 
+        CMD_bins1   = (-1.5, 2.0, 19.0, 28.0)    
+
+        #F336W - F814W
+        col_stds2   = standardise_imgs[5]
+        CMD_stds2   = standardise_imgs[11+move_index] 
+        CMD_bins2   = (0.0, 4.0, 18.0, 25.0)    
+        
+        #F475W - F814W
+        col_stds3   = standardise_imgs[6]
+        CMD_stds3   = standardise_imgs[12+move_index]
+        CMD_bins3   = (0.0, 4.0, 19.0, 28.0)    
+
+        col_stds = col_stds1, col_stds2, col_stds3
+        CMD_stds = CMD_stds1, CMD_stds2, CMD_stds3
+        CMD_bins = CMD_bins1, CMD_bins2, CMD_bins3
+
+    else:
+        if 'F814W' not in filters:
+            col_stds = standardise_imgs[4]
+            CMD_stds = standardise_imgs[10+move_index] 
+            CMD_bins = (-1.5, 2.0, 19.0, 28.0)    
+        elif 'F475W' not in filters:
+            col_stds = standardise_imgs[5]            
+            CMD_stds = standardise_imgs[11+move_index] 
+            CMD_bins = (0.0, 4.0, 18.0, 25.0)    
+        elif 'F336W' not in filters:
+            col_stds = standardise_imgs[6]            
+            CMD_stds = standardise_imgs[12+move_index]
+            CMD_bins = (0.0, 4.0, 19.0, 28.0)    
+
+    care_package = (mass_stds,
+                    lums_stds,
+                    mag_stds ,
+                    col_stds ,
+                    CMD_stds ,
+                    CMD_bins ,
+                    age_stds , 
+                    dis_stds )
+
+
+    #Backgrounds, transmission curves and the PHOTFLAM values for each background
+    trans = {f.upper():np.loadtxt(f"/home2020/home/observatoire/marklund/pidoc/NewDataset/TransmissionCurves/HST_WFC3_UVIS1.{f.upper()}.dat") for f in filters}
+    tcurv = {f.upper():integrate.simpson(y=trans[f.upper()][:,1], x=trans[f.upper()][:,0])*u.Angstrom for f in filters} #per Ångström
+
+    PHOTFLAMS = {f: info[f'PHOTFLAM_{f}'][:,np.newaxis, np.newaxis] for f in filters}
+
+    if smooth:
+        for f in filters:            
+            GCs[...,inds[f]] = gaussian_filter(GCs[...,inds[f]], (0,4,4))
+
+    GCs    /= u.s
+    flux    = {f : GCs[...,inds[f]] * PHOTFLAMS[f]*u.erg/u.cm**2/u.Angstrom * tcurv[f] for f in filters}
+    mag     = {f : mags[f]-2.5*np.log10(flux[f].value/vega[f]) for f in filters}
+    
+    if len(filters) == 3:
+        cols1 = mag[filters[0]] - mag[filters[1]]
+        cols2 = mag[filters[0]] - mag[filters[2]]
+        cols3 = mag[filters[1]] - mag[filters[2]]
+
+        CMDs1 = hist2d_it(cols1, mag[filters[1]], CMD_bins1, cmdresolution)
+        CMDs2 = hist2d_it(cols2, mag[filters[2]], CMD_bins2, cmdresolution)
+        CMDs3 = hist2d_it(cols3, mag[filters[2]], CMD_bins3, cmdresolution)
+
+        cols = cols1, cols2, cols3
+        CMDs = CMDs1, CMDs2, CMDs3
+
+    else:
+        cols = mag[filters[0]] - mag[filters[1]]
+        CMDs = hist2d_it(cols, mag[filters[1]], CMD_bins, cmdresolution)
+        
+    
+    flux_in_Lsuns = {f : np.log10(flux[f].to(u.Lsun/u.kpc**2).value) for f in filters}
+
+    return mag, flux_in_Lsuns, cols, CMDs, care_package
+
+
+def model_setup(cfg):
+    if cfg.verbose:
+        print(OmegaConf.to_yaml(cfg))

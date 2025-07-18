@@ -1,8 +1,8 @@
 import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
 
+import tensorflow as tf
 from keras.models import Model
-
 from keras.layers import (
     Input, 
     Conv2D, 
@@ -19,8 +19,10 @@ from keras.layers import (
     Layer, 
     Add, 
     Multiply, 
-    Resizing)
+    Resizing,
+    Lambda)
 
+#TODO: For CED, consider using strides in conv2d to avoid enourmous tensors (16,300,300,32)
 
 def encoder(input_layer, dp=10.0 ** (-2.5) ):
 
@@ -144,6 +146,18 @@ def decoder_modified(encoded_source, encoded_dens, encoded_comb,
 
     return decoded
 
+def fuse_cmd_to_encoded(encoded_cmd, encoded_comb):
+    def tile_fn(inputs):
+        cmd, comb = inputs
+        shape = tf.shape(comb)
+        cmd = tf.expand_dims(tf.expand_dims(cmd, 1), 1)  # (None, 1, 1, D)
+        tiled = tf.tile(cmd, [1, shape[1], shape[2], 1])  # (None, H, W, D)
+        return tiled
+
+    tiled_cmd = Lambda(tile_fn)([encoded_cmd, encoded_comb])
+    return Concatenate(axis=-1)([encoded_comb, tiled_cmd])
+
+
 def CNN(input_flux, input_cols, dp=10.0 ** (-2.5)):
 
     def structure(input_source, iteration, dp=10.0 ** (-2.5)):
@@ -261,7 +275,7 @@ def CNN_CMD(input_CMDs, dp = 10**(-2.5)):
     elif ver == 1:
         combined_input = encoded_CMD1
 
-    if ver > 2:
+    if ver == 3:
         encoded_CMD3 = CMD_branch(input_CMDs3, 3, dp)
         combined_input = Concatenate(axis=-1)([encoded_CMD1, encoded_CMD2, encoded_CMD3])
     elif ver == 2:
@@ -391,7 +405,7 @@ def CNN_ALL(input_flux, input_cols, input_CMDs, dp=10.0 ** (-2.5)):
     return out
 
 ###################################################################
-##------------------------ Model Networs ------------------------##
+##------------------------ Model Network ------------------------##
 ###################################################################
 
 def network_CNN(subresolution, dp=10.0 ** (-2.5), ver = 1):
@@ -410,7 +424,7 @@ def network_CNN(subresolution, dp=10.0 ** (-2.5), ver = 1):
 
 
 def network_CMD(cmdresolution, dp=10.0 ** (-2.5), ver = 1):
-    "CMDs only: ver = 1, 2 or 3 and sets the number of CMDs"
+    "CMDs only: ver = 1, 2 or 3 and sets the number of CMDs to use"
 
     # Inputs
     input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))
@@ -492,4 +506,118 @@ def network_CED(subresolution, dp=10.0 ** (-2.5), ver = 1):
 
 
 def network_CED_CMD(subresolution, cmdresolution, dp=10.0 ** (-2.5), ver = 1):
-    return
+
+    # Inputs
+    input_flux = Input(shape=(subresolution, subresolution, 1))
+    input_cols = Input(shape=(subresolution, subresolution, 1))
+    input_CMDs = Input(shape=(cmdresolution, cmdresolution, 3))
+    
+    # Shared encoder
+    combined_flux_cols = Concatenate(axis=-1)([input_flux, input_cols])
+    
+    encoded_flux, skip_connections_flux = encoder(input_flux, dp)
+    encoded_cols, skip_connections_cols = encoder(input_cols, dp)
+    encoded_comb, skip_connections_comb = encoder(combined_flux_cols, dp)
+    
+    encoded_CMD = CNN_CMD(input_CMDs, dp) 
+    #TODO: For now CNN_CMD returns 2 values, we add this to the two maps 
+    #Might be worth trying to return more values, and combine the CMD in
+    #other ways to (or with) the encoded flux and colours.
+    #FiLM-style fusion is also possible; can we use CMD to shift pixel values?
+
+    #Potentially give encoded_CMD as a separate input instead of 
+
+    
+    encoded_comb_fused = fuse_cmd_to_encoded(encoded_CMD, encoded_comb)
+
+    # Decoders
+    background_output = decoder_modified(encoded_flux, encoded_cols, encoded_comb_fused,
+                                skip_connections_flux, skip_connections_cols, skip_connections_comb,
+                                "background_output", dp)
+    
+    mass_map_output   = decoder_modified(encoded_flux, encoded_cols, encoded_comb_fused,
+                                skip_connections_flux, skip_connections_cols, skip_connections_comb,
+                                "mass_map_output", dp)
+
+    combined_output     = Concatenate(axis=-1, name = 'combined_output')([mass_map_output, background_output])
+
+    # Model
+    model   = Model(inputs=[input_flux, input_cols],
+                    outputs=combined_output)
+    #model = Model(inputs=input_source, outputs=[cnn_outputs, mass_map_output, background_output])
+
+
+    return model
+
+
+
+# CMD4
+
+
+def network_CMD4(cmdresolution, dp=10.0 ** (-2.5)):
+    
+    # Inputs
+    input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))
+    input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))
+    input_CMDs3 = Input(shape=(cmdresolution, cmdresolution, 3))
+
+
+    #TODO: Run once with CMD4, then switch to CNN_CMD which should be the same 
+
+    #CNN
+    cnn_outputs = CMD4((input_CMDs1, input_CMDs2, input_CMDs3), dp) 
+
+    # Model
+    model   = Model(inputs  = [input_CMDs1, input_CMDs2, input_CMDs3],
+                    outputs =   cnn_outputs)
+    
+    return model
+
+
+
+def CMD4(input_CMDs, dp = 10**(-2.5)): #Add an extra channel for SBF?
+        
+    def CMD_branch(input_CMDs, iteration, dp=0.01):
+        x = Conv2D(16, (5, 5), activation="relu", name=f"Conv-CMD-1-{iteration}", padding="valid")(input_CMDs)
+        x = BatchNormalization()(x)
+        x = MaxPooling2D(pool_size=(2, 2), name=f"Pool-CMD-1-{iteration}")(x)
+        x = SpatialDropout2D(dp)(x)
+
+        x = Conv2D(32, (3, 3), activation="relu", name=f"Conv-CMD-2-{iteration}", padding="valid")(x)
+        x = BatchNormalization()(x)
+        x = MaxPooling2D(pool_size=(2, 2), name=f"Pool-CMD-2-{iteration}")(x)
+        x = SpatialDropout2D(dp)(x)
+
+        x = Flatten(name=f"Flat-CMD-{iteration}")(x)
+        x = Dense(32, activation="relu", name=f"Dens-CMD-{iteration}")(x)
+        x = BatchNormalization()(x)
+        x = Dropout(dp)(x)
+        return x
+
+    input_CMDs1, input_CMDs2, input_CMDs3 = input_CMDs
+    
+
+    encoded_CMD1 = CMD_branch(input_CMDs1, 1, dp)
+    encoded_CMD2 = CMD_branch(input_CMDs2, 2, dp)
+    encoded_CMD3 = CMD_branch(input_CMDs3, 3, dp)
+    
+    #combined_input = Concatenate(axis=-1)([encoded_CMD1, encoded_CMD2])
+    combined_input = Concatenate(axis=-1)([encoded_CMD1, encoded_CMD2, encoded_CMD3])
+
+
+    D4  = Dense(64, activation='relu', name='Dense-4')(combined_input) 
+    D4  = BatchNormalization()(D4)
+    D4  = Dropout(0.1)(D4)
+
+    D5  = Dense(32, activation='relu', name='Dense-5')(D4) #if encoded_CMD3 -> change to D4
+    D5  = BatchNormalization()(D5)
+    D5  = Dropout(0.1)(D5)
+
+    D6  = Dense(16, activation='relu', name='Dense-f')(D5)
+    D6  = BatchNormalization()(D6)
+    D6  = Dropout(0.1)(D6)
+    
+    out = Dense(2, activation='linear', name='Out')(D6)
+
+    return out
+

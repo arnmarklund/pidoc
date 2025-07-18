@@ -1,18 +1,18 @@
     
 
-data_dir      : data/inputs/
-version       : CED_1
+data_dir      : /home2020/home/observatoire/marklund/pidoc/NewDataset/
+version       : CED
 
 filters       :
   - F475W
   - F814W
 
 batch_size    : 16
-chunk_size    : ${batch_size}
-
+chunk_size    : 
+smoothing     : 0
 #If not set, we use all available images
 n_train_set   : 
 n_val_set     : 
 
 subresolution : 300
-cmdresolution : 64
+cmdresolution : 

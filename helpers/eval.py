@@ -8,6 +8,7 @@ from keras.applications.vgg16 import VGG16  # Only needed if you use VGG16
 
 import tensorflow as tf
 
+@keras.saving.register_keras_serializable()
 def mse(y_true, y_pred):
     return keras.losses.mean_squared_error(y_true, y_pred)
 
@@ -49,53 +50,40 @@ def mix_mse_perceptual(y_true, y_pred):
 
 
 @keras.saving.register_keras_serializable()
-def coeff_determination(y_true, y_pred, eps=1e-8):    
+def coeff_determination(y_true, y_pred, eps=1e-5):    
     # kind of accuracy metric for regression problems : see Gillet+19
     SS_res = keras.ops.sum(keras.ops.square(y_true - y_pred))
     SS_tot = keras.ops.sum(keras.ops.square(y_true - keras.ops.mean(y_true)))
     return 1.0 - SS_res / (SS_tot + eps)
 
+
 @keras.saving.register_keras_serializable()
-def flux_coeff_determination(y_true, y_pred, eps=1e-8):
+def mass_coeff_determination(y_true, y_pred, eps=1e-5):
+    # kind of accuracy metric for regression problems : see Gillet+19
+    SS_res = keras.ops.sum(keras.ops.square(y_true[...,0] - y_pred[...,0]))
+    SS_tot = keras.ops.sum(keras.ops.square(y_true[...,0] - keras.ops.mean(y_true[...,0])))
+    return 1.0 - SS_res / (SS_tot + eps)
+
+@keras.saving.register_keras_serializable()
+def flux_coeff_determination(y_true, y_pred, eps=1e-5):
     # kind of accuracy metric for regression problems : see Gillet+19
     SS_res = keras.ops.sum(keras.ops.square(y_true[...,1] - y_pred[...,1]))
     SS_tot = keras.ops.sum(keras.ops.square(y_true[...,1] - keras.ops.mean(y_true[...,1])))
     return 1.0 - SS_res / (SS_tot + eps)
 
-@keras.saving.register_keras_serializable()
-def mass_coeff_determination(y_true, y_pred, eps=1e-8):
 
+@keras.saving.register_keras_serializable()
+def age_coeff_determination(y_true, y_pred, eps=1e-5):
     # kind of accuracy metric for regression problems : see Gillet+19
     SS_res = keras.ops.sum(keras.ops.square(y_true[...,0] - y_pred[...,0]))
     SS_tot = keras.ops.sum(keras.ops.square(y_true[...,0] - keras.ops.mean(y_true[...,0])))
-
-    return 1.0 - SS_res / (SS_tot + eps)
-
-
-@keras.saving.register_keras_serializable()
-def age_coeff_determination(y_true, y_pred, eps=1e-8):
-    tf.print("AGE Y_TRUE", y_true[...,0], summarize=10)
-    tf.print("AGE Y_PRED", y_pred[...,0], summarize=10)
-    # kind of accuracy metric for regression problems : see Gillet+19
-    SS_res = keras.ops.sum(keras.ops.square(y_true[...,0] - y_pred[...,0]))
-    SS_tot = keras.ops.sum(keras.ops.square(y_true[...,0] - keras.ops.mean(y_true[...,0])))
-
-    tf.print("SS_res:", SS_res)
-    tf.print("SS_tot:", SS_tot)
-
-
     return 1.0 - SS_res / (SS_tot + eps)
 
 @keras.saving.register_keras_serializable()
-def dis_coeff_determination(y_true, y_pred, eps=1e-8):
-    tf.print("DIS Y_TRUE", y_true[...,1], summarize=10)
-    tf.print("DIS Y_PRED", y_pred[...,1], summarize=10)
+def dis_coeff_determination(y_true, y_pred, eps=1e-5):
     # kind of accuracy metric for regression problems : see Gillet+19
     SS_res = keras.ops.sum(keras.ops.square(y_true[...,1] - y_pred[...,1]))
     SS_tot = keras.ops.sum(keras.ops.square(y_true[...,1] - keras.ops.mean(y_true[...,1])))
-    tf.print("SS_res:", SS_res)
-    tf.print("SS_tot:", SS_tot)
-
     return 1.0 - SS_res / (SS_tot + eps)
 
 @keras.saving.register_keras_serializable() #WARNING renamed to _old -> this is the main one. Change names of the sum versions to use this
@@ -112,20 +100,17 @@ def combined_loss(y_true, y_pred, weight = 0.5):
     mass_loss_ = mass_loss(y_true, y_pred)
     
     combined = weight*mass_loss_ + (1 - weight) * flux_loss_
-
     return combined
 
 
 @keras.saving.register_keras_serializable()
 def age_loss(y_true, y_pred):
     age_mse = keras.losses.mean_squared_error(y_true[...,0], y_pred[...,0])
-    tf.print("age_loss:", age_mse)
     return age_mse
 
 @keras.saving.register_keras_serializable()
 def dis_loss(y_true, y_pred):
     dis_mse = keras.losses.mean_squared_error(y_true[...,1], y_pred[...,1])
-    tf.print("dis_loss:", dis_mse)
     return dis_mse
 
 @keras.saving.register_keras_serializable()
@@ -134,14 +119,52 @@ def combined_loss_dage(y_true, y_pred, weight = 0.5):
     dis_loss_ = dis_loss(y_true, y_pred)
 
     combined = weight*age_loss_ + (1 - weight) * dis_loss_
-
     return combined
 
 
 
+#Classes - helpful when additional arguments are passed, e.g. weights 
 
+#TODO: Change the names of the functions and re-run everything
+@keras.saving.register_keras_serializable()
+class CombinedLoss(keras.losses.Loss):
+    def __init__(self, weight=0.5, name='combined_loss', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.weight = weight
 
-#Classes
+    def call(self, y_true, y_pred):
+        return combined_loss(y_true, y_pred, self.weight)
+
+    def get_config(self):
+        config = super().get_config()
+        config.update({
+            'weight': self.weight,
+        })
+        return config
+
+    @classmethod
+    def from_config(cls, config):
+        return cls(**config)
+
+@keras.saving.register_keras_serializable()
+class CombinedLossDage(keras.losses.Loss):
+    def __init__(self, weight=0.5, name='combined_loss', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.weight = weight
+
+    def call(self, y_true, y_pred):
+        return combined_loss_dage(y_true, y_pred, self.weight)
+
+    def get_config(self):
+        config = super().get_config()
+        config.update({
+            'weight': self.weight,
+        })
+        return config
+    
+    @classmethod
+    def from_config(cls, config):
+        return cls(**config)
 
 
 @keras.saving.register_keras_serializable()

@@ -5,7 +5,7 @@ This repository implements the procedure for training the neural networks models
 
 ### Setup
 
-Clone this repo, create and activate a virtual environment (tested with Python 3.9), and install the required packages:
+Clone this repo, create and activate a virtual environment (tested with Python 3.9-3.12), and install the required packages:
 
 ```
 python -m venv .venv
@@ -17,9 +17,8 @@ Then, get the data (e.g., from [here](https://github.com/paolobianchini87/piDOC/
 
 ### Train
 
-There are two main functions:
-- `old_train_keras.py`: performs single-GPU training, saves the weights every $n$ epochs, and record the loss/metrics in a separate file at each epoch
-- `train_keras.py` (recommended): much cleaner, multi-GPU, includes several callbacks (such as saving the best model and applying early stopping), record the training history as a compact .csv file.
+The main function:
+- `train_keras.py`: multi-GPU, includes several callbacks (such as saving the best model and applying early stopping), records the training history as a compact .csv file. 
 
 To train the model, simply run:
 

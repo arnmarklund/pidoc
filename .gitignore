@@ -1,4 +1,9 @@
-logs/
+logs/CED/*
+logs/CNN/*
 outputs/
 data/inputs/
 data/outputs/
+.pidoc/
+testing.ipynb
+comments.txt
+generate.py

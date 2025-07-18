@@ -1,7 +1,7 @@
 # train_keras.py
 # Written by Arn Marklund, Paul Magron
-# Based on the work by 
-# Jonathan Chardin & Paolo Bianchini
+# Based on the version of pi-doc from
+# Jonathan Chardin & Paolo Bianchini 2021
 
 # CONVOLUTIONAL NEURAL NETWORK  (config_name=cnn)
 # CONVOLUTIONAL ENCODER-DECODER (config_name=ced)
@@ -10,8 +10,18 @@ import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
 print("CUDA_VISIBLE_DEVICES:", os.environ.get("CUDA_VISIBLE_DEVICES"))
 
+import subprocess
+
 import tensorflow as tf
+
+print("Built with CUDA:", tf.test.is_built_with_cuda())
+print("GPU available:", tf.config.list_physical_devices('GPU'))
+gpus = tf.config.experimental.list_physical_devices('GPU')
+for gpu in gpus:
+    tf.config.experimental.set_memory_growth(gpu, True)
+
 import keras
+keras.backend.clear_session()
 
 import time
 import inspect
@@ -19,12 +29,22 @@ import hydra
 from omegaconf import DictConfig
 from functools import partial, update_wrapper
 
-from helpers.generator import build_sampler
+from helpers.generator import build_dataset
 import helpers.models as models
 import helpers.utils as utils
 import helpers.eval as pidoc_eval
 
-@hydra.main(config_path="conf", config_name="config", version_base=None)
+class NvidiaSMICallback(keras.callbacks.Callback):
+    def on_train_batch_begin(self, batch, logs=None):
+        if batch == 0:  # Only for the very first batch
+            print("\n\n=== GPU MEMORY USAGE (during training) ===")
+            print(subprocess.run(['nvidia-smi'], capture_output=True, text=True).stdout)
+            print("==========================================\n")
+        # Only print once
+        self.model.stop_training = False  # Just in case someone thinks about stopping
+
+
+@hydra.main(config_path="conf", config_name="CED", version_base=None)
 def train(cfg: DictConfig):
     """ In the cfg tree, the following should be specified
     
@@ -48,14 +68,16 @@ def train(cfg: DictConfig):
     cmdresolution   : 64 (128, 256)
 
     version         : needs to specify either 'CNN' or 'CED'    
-                        optional:   CMD, if only 2 CMDs specify:
+                        optional:   CMD 
+                        
+                        if only 2 CMDs and 3 filters specify:
                                     CMD12, CMD13 or CMD23.
                                     
                     
     
     """
 
-    utils.model_setup(cfg, cfg.verbose)
+    utils.model_setup(cfg)
 
     out_dir = os.path.join(cfg.out_dir, cfg.out_mod)
     utils.create_dir(out_dir)
@@ -67,8 +89,9 @@ def train(cfg: DictConfig):
     if cfg_dset.chunk_size is None:
         cfg_dset.chunk_size = cfg_dset.batch_size
 
+    #TODO: Need a better way to do this... maybe define in config.yaml and append that to dset.version?
     if not any(x in cfg_dset.version.upper() for x in ['CED', 'CNN']):
-        raise ValueError('Please specify CED or CNN in configs/dset/cnn or configs/dset/cnn')
+        raise ValueError('Please specify CED or CNN in "version"; see configs/dset/ced or configs/dset/cnn')
 
     if cfg_dset.cmdresolution is not None and 'CMD' not in cfg_dset.version.upper():
         print('Ambiguous input: CMD is not specified in dset.version, but CMD resolution is. ',
@@ -76,20 +99,13 @@ def train(cfg: DictConfig):
         cfg_dset.version += 'CMD'
     elif cfg_dset.cmdresolution is None and 'CMD' in cfg_dset.version.upper():
         print('Ambiguous input: CMD is specified in dset.version, but CMD resolution is not. ',
-              'Enabling CMD per default.')
+              'Enabling CMD per default (cmdresolution set to 64).')
         cfg_dset.cmdresolution = 64
 
-    # Define the experiment directory for the current model / framework
-    if cfg.resume_version is None:
-        curr_version = utils.get_current_version_dir(out_dir)
-    else:
-        curr_version = cfg.resume_version
-    curr_exp_dir = os.path.join(out_dir, "version_" + str(curr_version))
-    utils.create_dir(curr_exp_dir)
 
-    last_model_path = os.path.join(curr_exp_dir, "last-model.keras")
-    best_model_path = os.path.join(curr_exp_dir, "best-model.keras")
-    csv_log_path    = os.path.join(curr_exp_dir, "training-log.csv")
+    last_weight_path    = os.path.join(out_dir, "last.weights.h5") 
+    best_weight_path    = os.path.join(out_dir, "best.weights.h5")
+    csv_log_path        = os.path.join(out_dir, "training-log.csv")
 
     start_time = time.time()
         
@@ -101,14 +117,18 @@ def train(cfg: DictConfig):
     with strategy.scope():
     
         # Load the data
-        train_sampler, val_sampler = build_sampler(cfg_dset, ngpus=ngpus)
+        train_data, val_data = build_dataset(cfg_dset, ngpus=ngpus)
 
+        #TODO: Wrap all losses and metrics as classes to avoid using partial (which breaks keras serielizability). 
+        #TODO: If we want to save the entire model (not just weights), we do the same for the models!
+
+        #TODO: Need to instanciate from weights not using load_model
         # Instanciate the model
-        if cfg.resume_version is not None and os.path.exists(last_model_path):
+        if cfg.resume_version is not None and os.path.exists(last_weight_path):
             # If resume training, load model and get the epoch number from which resuming
-            model : keras.Model = keras.saving.load_model(last_model_path)
+            model : keras.Model = keras.saving.load_model(last_weight_path)
             initial_epoch = cfg_optim.nstart + 1
-            print(f"Resuming from epoch {initial_epoch}, model: {last_model_path}")
+            print(f"Resuming from epoch {initial_epoch}, model: {last_weight_path}")
             #initial_epoch = int(pd.read_csv(csv_log_path)["epoch"].iloc[-1]) + 1
         else:
             # otherwise instanciate the model from scratch
@@ -145,8 +165,6 @@ def train(cfg: DictConfig):
 
                 update_wrapper(NN_model, getattr(models, cfg_model.model))
                     
-
-
         model : keras.Model = NN_model()
         initial_epoch = 0
 
@@ -157,11 +175,13 @@ def train(cfg: DictConfig):
         for l in cfg_optim.loss_fn:
             loss_fn = getattr(pidoc_eval, l)
             
-            # Check if 'weight' is a parameter in the function signature
-            if "weight" in inspect.signature(loss_fn).parameters:
-                loss_fn = partial(loss_fn, weight=cfg_optim.loss_weight)
-                update_wrapper(loss_fn, getattr(pidoc_eval, l))
+            if inspect.isclass(loss_fn):
                 
+                if "weight" in inspect.signature(loss_fn.__init__).parameters: 
+                    loss_fn = loss_fn(weight=cfg_optim.loss_weight)
+                else:
+                    loss_fn = loss_fn()
+                            
             losses.append(loss_fn)
 
         for m in cfg_optim.metrics:
@@ -177,22 +197,38 @@ def train(cfg: DictConfig):
             if len(losses) == 1:
                 losses = losses[0]
             else:
-                raise ValueError(f'Shape mismatch between losses ({len(losses)}), and metrics ({len(metrics)}) \n',
-                                    'Alternatively specify only one loss')
+                raise ValueError(
+                    f'Shape mismatch between losses ({len(losses)}), and metrics ({len(metrics)}) \n',
+                    'Alternatively specify one loss only')
+        if ngpus > 0 and isinstance(ngpus, int):
+            learning_rate = cfg_optim.lr*ngpus
+        else:
+            learning_rate = cfg_optim.lr
 
-        adam = keras.optimizers.Adam(learning_rate=cfg_optim.lr)
+        adam = keras.optimizers.Adam(learning_rate=learning_rate)
         model.compile(optimizer=adam, loss=losses, metrics=metrics)
-        print(losses, metrics)
+
+
+        #TODO: If all models passed are wrapped in classes, we save the entire model (and not json, weights separately)
+        # Save architecture to JSON 
+        model_json = model.to_json()
+        with open(os.path.join(out_dir, "model.json"), "w") as json_file:
+            json_file.write(model_json)
+
+
         # Most recent / last model checkpoint
         last_model_callback = keras.callbacks.ModelCheckpoint(
-            filepath=last_model_path, save_weights_only=False, save_best_only=False
+            filepath=last_weight_path, 
+            save_weights_only=True, 
+            save_best_only=False
         )
 
         # Best model checkpoint
         best_model_callback = keras.callbacks.ModelCheckpoint(
-            filepath=best_model_path,
+            filepath=best_weight_path,
             monitor=cfg_optim.monitor,
             mode="max",
+            save_weights_only=True, 
             save_best_only=True,
         )
 
@@ -203,30 +239,18 @@ def train(cfg: DictConfig):
 
         csv_logger = keras.callbacks.CSVLogger(csv_log_path, separator=",", append=True)
 
-
-        print(train_sampler)
-        print(cfg_optim.epochs)
-        print(cfg.verbose)
-        print(last_model_callback)
-        print(best_model_callback)
-        print(csv_logger)
-        print(es_callback)
-        print(val_sampler)
-        print(initial_epoch)
-        
-        
         # Fit
         model.fit(
-            train_sampler,
+            train_data,
             epochs=cfg_optim.epochs,
             verbose=cfg.verbose,
             callbacks=[
+                NvidiaSMICallback(),
                 last_model_callback,
                 best_model_callback,
                 csv_logger,
                 es_callback],
-            #shuffle=False,
-            validation_data=val_sampler,
+            validation_data=val_data,
             initial_epoch=initial_epoch
         )
 
@@ -238,7 +262,7 @@ def train(cfg: DictConfig):
 if __name__ == '__main__':
     train()
 
-
+#EOF
 #git add .
 #git commit -m "Updated"
 #git push

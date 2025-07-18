@@ -5,7 +5,7 @@ epochs        : 150
 # Loss
 wnuc          : 0
 loss_fn       :
-  - combined_loss
+  - CombinedLoss
 loss_weight   : 0.75
 dropout_rate  : 0.1
 lr            : 0.001

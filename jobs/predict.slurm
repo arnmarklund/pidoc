@@ -11,4 +11,6 @@
 
 source .pidoc/bin/activate
 
+#TODO: Make it a GPU based script??
+
 time python build_predictions.py 

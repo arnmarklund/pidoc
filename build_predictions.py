@@ -7,14 +7,13 @@ import numpy as np
 
 import helpers.utils as utils
 import helpers.analysis as analysis
-from helpers.generator import DataGenerator
-
+import helpers.generator as gen
 
 from matplotlib.colors import LogNorm, LinearSegmentedColormap
 
-colors = ["black", "sienna", "xkcd:tangerine", "seashell"]
 
-# Create the colormap
+# Create a custom colormap
+colors = ["black", "sienna", "xkcd:tangerine", "seashell"]
 custom_cmap = LinearSegmentedColormap.from_list("my_cmap", colors, N=256)
 
 
@@ -22,8 +21,7 @@ custom_cmap = LinearSegmentedColormap.from_list("my_cmap", colors, N=256)
 @hydra.main(config_path="conf", config_name="CNN", version_base=None)
 def predict(cfg: DictConfig):
 
-    
-    data_path           = os.path.join(cfg.out_dir, cfg.out_mod)
+    data_path = os.path.join(cfg.out_dir, cfg.out_mod)
     
     utils.model_setup(cfg)
 
@@ -31,22 +29,11 @@ def predict(cfg: DictConfig):
 
     if cfg.plot_predictions:
         
-        _, _, Ntest = np.loadtxt(cfg.dset.data_dir + 'dataset/data_lengths.txt').astype(np.int64)
+        #Load all the test images
+        test_inputs     = gen.get_inputs(cfg.dset, 1, 'test')
+        test_generator  = gen.DataGeneratorWrapper(*test_inputs)
+        x_set, y_set    = test_generator.get_full_data()
         
-        #Load test-set in one big batch, if not possible - try to load it in batches?
-        test_generator = DataGenerator(cfg.dset.data_dir,
-                                       Ntest,
-                                       Ntest,
-                                       Ntest,
-                                       "test",
-                                       cfg.dset.filters,
-                                       cfg.dset.subresolution,
-                                       cfg.dset.cmdresolution,
-                                       cfg.dset.version
-                                       )
-
-        x_set, y_set = test_generator[0]
-
         if 'CNN' in cfg.dset.version:
             
             age = y_set[:,0] * test_generator.age_stds[1] + test_generator.age_stds[0]

@@ -13,9 +13,7 @@ from matplotlib.colors import LogNorm
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 import matplotlib.gridspec as gridspec
 
-from functools import partial
 from inspect import signature, isclass
-from functools import update_wrapper
 
 from tabulate import tabulate
 
@@ -23,7 +21,7 @@ import time
 
 from . import utils
 from . import eval as pidoc_eval
-from .generator import DataGenerator
+from . import generator as gen
 
 mags = {'F336W' : 5.49,
         'F475W' : 5.19,
@@ -72,7 +70,7 @@ def make_predictions(cfg, model_path):
     strategy = tf.distribute.MirroredStrategy()
     ngpus = strategy.num_replicas_in_sync
     print("Number of devices: {}".format(ngpus))
-    
+
     with strategy.scope():
 
         json_file       = open(os.path.join(model_path, 'model.json'), 'r')
@@ -82,31 +80,14 @@ def make_predictions(cfg, model_path):
         model.load_weights(os.path.join(model_path, f'{cfg.model_version}.weights.h5'))
 
 
-        _, _, Ntest = np.loadtxt(cfg.dset.data_dir + 'dataset/data_lengths.txt').astype(np.int64)
+        test_inputs = gen.get_inputs(cfg.dset, ngpus, 'test')
 
-        if isinstance(ngpus, int) and ngpus > 1:
-            batch_size_tot = ngpus * cfg.dset.batch_size
-            chunk_size_tot = ngpus * cfg.dset.chunk_size
-        else:
-            batch_size_tot = Ntest
-            chunk_size_tot = Ntest
-
-
-        test_generator = DataGenerator(
-            cfg.dset.data_dir,
-            Ntest,              #Copy the generator.py thing?
-            batch_size_tot,
-            chunk_size_tot,
-            "test",
-            filters,
-            cfg.dset.subresolution,
-            cfg.dset.cmdresolution,
-            cfg.dset.version
-            )
-
+        predict_gen     = gen.DataGeneratorWrapper(*test_inputs)
+        x_set, y_set    = predict_gen.get_full_data()
+        Nimgs           = len(x_set)
         print('\n****************************************************')
         print('*******  compute predictions with pi-DOC  ********\n')
-        print('total number of maps used as input:', Ntest)
+        print('total number of maps used as input:', Nimgs)
 
         start_prediction = time.time()
 
@@ -114,17 +95,17 @@ def make_predictions(cfg, model_path):
         print('                 start predictions                ')
         print('- - - - - - - - - - - - - - - - - - - - - - - - \n')
 
-        predictions = model.predict(test_generator, verbose=1)
+        predictions = model.predict(x_set, verbose=1)
 
-        print('Prediction computation time per map : {:.3f} s'.format((time.time()-start_prediction)/Ntest)+'\n')
+        print('Prediction computation time per map : {:.3f} s'.format((time.time()-start_prediction)/Nimgs)+'\n')
 
         print('***********  end pi-DOC predictions  ***************')
         print('****************************************************\n')
 
     if 'CNN' in cfg.dset.version.upper():
 
-        age_std = test_generator.age_stds
-        dis_std = test_generator.dis_stds
+        age_std = predict_gen.age_stds
+        dis_std = predict_gen.dis_stds
 
         #Age and distance
         predictions[:,0] = predictions[:,0]*age_std[1]+age_std[0]
@@ -132,11 +113,11 @@ def make_predictions(cfg, model_path):
 
     elif 'CED' in cfg.dset.version.upper():
 
-        mass_std = test_generator.mass_stds
+        mass_std = predict_gen.mass_stds
         if cfg.dset.cmdresolution:
-            lums_std = test_generator.lum_stds2 #Change the DataGenerator to clean magnitudes?
+            lums_std = predict_gen.lum_stds2 #Change the DataGenerator to clean magnitudes?
         else:
-            lums_std = test_generator.lum_stds2
+            lums_std = predict_gen.lum_stds2
 
         #Mass and clean GC
         predictions[...,0] = predictions[...,0]*mass_std[1]+mass_std[0]

@@ -160,7 +160,7 @@ class DataGeneratorWrapper():
         self._set_epoch_indices()
 
     def __iter__(self):
-        nbatches = range(0, int(np.floor(len(self.shuffled) / self.batch_size)))
+        nbatches = range(0, int(np.ceil(len(self.shuffled) / self.batch_size)))
         for i in nbatches:
             batch_idxs = self.shuffled[i*self.batch_size:(i+1)*self.batch_size]
             X, y = self._load_batch(batch_idxs)
@@ -169,6 +169,13 @@ class DataGeneratorWrapper():
     def _set_epoch_indices(self):
         self.shuffled = np.random.permutation(self.indices)
         #print("Epoch shuffle preview:", self.shuffled[:5])
+
+    def get_full_data(self):
+        batches = list(self)
+        x_batches, y_batches = zip(*batches)
+        x_set = np.concatenate(x_batches, axis=0)
+        y_set = np.concatenate(y_batches, axis=0)
+        return x_set, y_set
 
     def _load_batch(self, batch_idxs): 
         #Possible to define different batch loading functions here 
@@ -455,7 +462,12 @@ class DataGeneratorWrapper():
         return x_set, y_set
 
 
-def build_dataset(cfg_dset, ngpus = 1):
+def data_wrapper(inputs, wrapper = DataGeneratorWrapper):
+    gen = wrapper(*inputs)
+    gen._set_epoch_indices()
+    return iter(gen)  
+
+def get_inputs(cfg_dset, ngpus, split):
 
     data_dir        = cfg_dset.data_dir
     version         = cfg_dset.version
@@ -467,9 +479,8 @@ def build_dataset(cfg_dset, ngpus = 1):
     cmdresolution   = cfg_dset.cmdresolution
     smoothing       = cfg_dset.smoothing
 
-
     dataset_path = os.path.join(data_dir, 'dataset')
-    Ntrain, Nval, _ = np.loadtxt(os.path.join(dataset_path, 'data_lengths.txt')).astype(np.int64)
+    Ntrain, Nval, Ntest = np.loadtxt(os.path.join(dataset_path, 'data_lengths.txt')).astype(np.int64)
     
     if n_train_set is None:
         n_train = Ntrain
@@ -485,16 +496,18 @@ def build_dataset(cfg_dset, ngpus = 1):
 
     print('batch_size_tot', batch_size_tot)
 
-    back, trans, track, (train_back_indices, val_back_indices, _) = load_complementary_data(data_dir, filters, None)
+    back, trans, track, (train_back_indices, val_back_indices, test_back_indices) = load_complementary_data(data_dir, filters, None)
         
     bins                    = track[:,1] #boundary indices between different bricks 
     
     train_interval_indices  = np.digitize(train_back_indices, bins, right=False) - 1
     val_interval_indices    = np.digitize(val_back_indices, bins, right=False) - 1
+    test_interval_indices   = np.digitize(test_back_indices, bins, right=False) - 1
 
     # Map the interval indices to the corresponding photflams values | same length as indices now
     train_photflams         = track[:,[inds[f]+3 for f in filters]][train_interval_indices]
     val_photflams           = track[:,[inds[f]+3 for f in filters]][val_interval_indices]
+    test_photflams          = track[:,[inds[f]+3 for f in filters]][test_interval_indices]
 
     
     if not smoothing:
@@ -512,6 +525,7 @@ def build_dataset(cfg_dset, ngpus = 1):
     else:
         standardise_dage = None
     
+
     train_inputs = (
         data_dir, 
         np.arange(n_train), 
@@ -529,6 +543,7 @@ def build_dataset(cfg_dset, ngpus = 1):
         standardise,
         standardise_dage
         )
+
 
     val_inputs = (
         data_dir,
@@ -548,20 +563,34 @@ def build_dataset(cfg_dset, ngpus = 1):
         standardise_dage        
         )
 
+    test_inputs = (
+        data_dir,
+        np.arange(Ntest),
+        batch_size_tot, 
+        filters,
+        'test',
+        back,
+        trans,
+        test_photflams,
+        test_back_indices,
+        subresolution,
+        cmdresolution,
+        version,
+        smoothing,
+        standardise,
+        standardise_dage
+        )
 
-    def data_wrapper(inputs):
-        gen = DataGeneratorWrapper(*inputs)
-        gen._set_epoch_indices()
-        return iter(gen)  
+    split_return = np.isin(['train', 'val', 'test'], split.lower())
+    return [train_inputs, val_inputs, test_inputs][split_return]
 
+
+def build_dataset(cfg_dset, ngpus = 1):
+
+    train_inputs, val_inputs = get_inputs(cfg_dset, ngpus, 'train val')
 
     # Get the output signature based on inputs
-    output_signature = get_output_signature(
-        version, 
-        filters, 
-        subresolution, 
-        cmdresolution
-        )
+    output_signature = get_output_signature(cfg_dset)
 
     train_dataset = tf.data.Dataset.from_generator(
         lambda: data_wrapper(train_inputs), 
@@ -576,7 +605,13 @@ def build_dataset(cfg_dset, ngpus = 1):
     return train_dataset, val_dataset
 
 
-def get_output_signature(version, filters, subresolution, cmdresolution):
+def get_output_signature(cfg_dset):
+    
+    filters         = cfg_dset.filters
+    version         = cfg_dset.version
+    subresolution   = cfg_dset.subresolution
+    cmdresolution   = cfg_dset.cmdresolution
+    
     if 'CNN' in version.upper():
         
         if cmdresolution is not None:

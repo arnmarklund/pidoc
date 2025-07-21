@@ -1,11 +1,12 @@
 # train_keras.py
 # Written by Arn Marklund, Paul Magron
-# Based on the version of pi-doc from
+# Based on the version of pi-DOC from
 # Jonathan Chardin & Paolo Bianchini 2021
 
-# CONVOLUTIONAL NEURAL NETWORK  (config_name=cnn)
-# CONVOLUTIONAL ENCODER-DECODER (config_name=ced)
+# CONVOLUTIONAL NEURAL NETWORK  (config_name=CNN)
+# CONVOLUTIONAL ENCODER-DECODER (config_name=CED)
 # -*- coding: utf-8 -*-
+
 import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
 print("CUDA_VISIBLE_DEVICES:", os.environ.get("CUDA_VISIBLE_DEVICES"))
@@ -22,6 +23,8 @@ for gpu in gpus:
 
 import keras
 keras.backend.clear_session()
+from keras.models import model_from_json
+
 
 import time
 import inspect
@@ -44,7 +47,17 @@ class NvidiaSMICallback(keras.callbacks.Callback):
         self.model.stop_training = False  # Just in case someone thinks about stopping
 
 
-@hydra.main(config_path="conf", config_name="CED", version_base=None)
+
+#TODO: To be able to fine-tune the model, in helpers/model.py, change dense.out(2) to two dense.out(1)
+# Give them names, e.g. age_out = Dense(1, activation='linear', name='age')(D5) and then specify them 
+# as a list in Model(..., outputs=[age_out, dis_out] etc.
+# 
+# In this file, specify losses and metrics below as dictionaries instead of lists to "set" weights to 0
+
+
+
+
+@hydra.main(config_path="conf", config_name="CNN", version_base=None)
 def train(cfg: DictConfig):
     """ In the cfg tree, the following should be specified
     
@@ -117,19 +130,56 @@ def train(cfg: DictConfig):
     with strategy.scope():
     
         # Load the data
-        train_data, val_data = build_dataset(cfg_dset, ngpus=ngpus)
+        train_data, val_data = build_dataset(cfg_dset, ngpus=ngpus, std_col=cfg.std_col)
 
-        #TODO: Wrap all losses and metrics as classes to avoid using partial (which breaks keras serielizability). 
-        #TODO: If we want to save the entire model (not just weights), we do the same for the models!
+        # Optimizer and model compilation with losses / val metrics
+        losses, metrics, custom_objects = [], [], {}
+        for l in cfg_optim.loss_fn:
+            loss_fn = getattr(pidoc_eval, l)
+            
+            if inspect.isclass(loss_fn):
+                
+                if "weight" in inspect.signature(loss_fn.__init__).parameters: 
+                    loss_fn = loss_fn(weight=cfg_optim.loss_weight)
+                else:
+                    loss_fn = loss_fn()
+                            
+            losses.append(loss_fn)
+            custom_objects[l] = loss_fn
 
-        #TODO: Need to instanciate from weights not using load_model
+        for m in cfg_optim.metrics:
+            
+            metric_fn = getattr(pidoc_eval, m)
+
+            if inspect.isclass(metric_fn):
+                metric_fn = metric_fn()
+
+            metrics.append(metric_fn)
+            custom_objects[m] = metric_fn
+
+        if len(losses) != len(metrics):
+            if len(losses) == 1:
+                losses = losses[0]
+            else:
+                raise ValueError(
+                    f'Shape mismatch between losses ({len(losses)}), and metrics ({len(metrics)}) \n',
+                    'Alternatively specify one loss only')
+            
+
         # Instanciate the model
-        if cfg.resume_version is not None and os.path.exists(last_weight_path):
+        if cfg.resume_version is not None and os.path.exists(last_weight_path) and os.path.exists(best_weight_path):
             # If resume training, load model and get the epoch number from which resuming
-            model : keras.Model = keras.saving.load_model(last_weight_path)
+
+            json_file       = open(os.path.join(out_dir, "model.json"), 'r')
+            loaded_model    = json_file.read()
+            json_file.close()
+        
+            model : keras.Model = model_from_json(loaded_model, custom_objects=custom_objects)
+            model.load_weights(os.path.join(out_dir, f'{cfg.model_version}.weights.h5'))
+
             initial_epoch = cfg_optim.nstart + 1
             print(f"Resuming from epoch {initial_epoch}, model: {last_weight_path}")
-            #initial_epoch = int(pd.read_csv(csv_log_path)["epoch"].iloc[-1]) + 1
+            
         else:
             # otherwise instanciate the model from scratch
             print("Instanciate model")
@@ -165,41 +215,11 @@ def train(cfg: DictConfig):
 
                 update_wrapper(NN_model, getattr(models, cfg_model.model))
                     
-        model : keras.Model = NN_model()
-        initial_epoch = 0
+            model : keras.Model = NN_model()
+            initial_epoch = 0
 
         model.summary()
 
-        # Optimizer and model compilation with losses / val metrics
-        losses, metrics = [], []
-        for l in cfg_optim.loss_fn:
-            loss_fn = getattr(pidoc_eval, l)
-            
-            if inspect.isclass(loss_fn):
-                
-                if "weight" in inspect.signature(loss_fn.__init__).parameters: 
-                    loss_fn = loss_fn(weight=cfg_optim.loss_weight)
-                else:
-                    loss_fn = loss_fn()
-                            
-            losses.append(loss_fn)
-
-        for m in cfg_optim.metrics:
-            
-            metric_fn = getattr(pidoc_eval, m)
-
-            if inspect.isclass(metric_fn):
-                metric_fn = metric_fn()
-
-            metrics.append(metric_fn)
-
-        if len(losses) != len(metrics):
-            if len(losses) == 1:
-                losses = losses[0]
-            else:
-                raise ValueError(
-                    f'Shape mismatch between losses ({len(losses)}), and metrics ({len(metrics)}) \n',
-                    'Alternatively specify one loss only')
         if ngpus > 0 and isinstance(ngpus, int):
             learning_rate = cfg_optim.lr*ngpus
         else:

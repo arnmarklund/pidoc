@@ -1,0 +1,98 @@
+Built with CUDA: True
+GPU available: [PhysicalDevice(name='/physical_device:GPU:0', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:1', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:2', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:3', device_type='GPU')]
+out_dir: data/outputs/CNN/
+out_mod: CNN1.0.0
+verbose: 1
+resume_version: null
+plot_predictions: 1
+model_version: best
+figure_path: data/outputs/
+model:
+  model: network_CMD
+optim:
+  nstart: 0
+  epochs: 250
+  wnuc: 0
+  loss_fn:
+  - CombinedLossDage
+  loss_weight: 0.5
+  dropout_rate: 0.1
+  lr: 0.001
+  metrics:
+  - coeff_determination
+  - age_coeff_determination
+  - dis_coeff_determination
+  - age_loss
+  - dis_loss
+  es_patience: 100000
+  es_delta: 0.01
+  monitor: val_coeff_determination
+dset:
+  data_dir: /home2020/home/observatoire/marklund/pidoc/NewDataset/
+  version: CNN_CMD
+  filters:
+  - F336W
+  - F475W
+  - F814W
+  batch_size: 32
+  chunk_size: null
+  smoothing: 0
+  n_train_set: null
+  n_val_set: null
+  subresolution: 300
+  cmdresolution: 64
+
+weight: 0.5
+Number of devices: 4
+batch_size_tot 128
+Using non-smoothed standardising
+Stds images 
+ [[-6.18802     1.5131431 ]
+ [-6.1419964   1.3544468 ]
+ [-6.4009476   1.3277949 ]
+ [-6.1187935   7.35319   ]
+ [-0.14216281  1.4514829 ]
+ [ 1.878988    1.6962978 ]
+ [ 2.021144    0.64052707]
+ [23.36949     3.313984  ]
+ [23.51173     2.7053142 ]
+ [21.49081     2.363102  ]
+ [ 8.439241   10.829627  ]
+ [ 8.426839    9.388059  ]
+ [ 8.86777    10.527408  ]
+ [ 8.214274   10.9544    ]
+ [ 8.165503    9.556259  ]
+ [ 8.710185   10.623471  ]
+ [ 8.055677   11.04195   ]
+ [ 7.9841294   9.679924  ]
+ [ 8.60699    10.691354  ]]
+Stds age and distance 
+ [[  6.625767   4.19158 ]
+ [784.86743   24.958084]]
+
+****************************************************
+*******  compute predictions with pi-DOC  ********
+
+total number of maps used as input: 3
+- - - - - - - - - - - - - - - - - - - - - - - - - 
+                 start predictions                
+- - - - - - - - - - - - - - - - - - - - - - - - 
+
+[1m  1/188[0m [37m━━━━━━━━━━━━━━━━━━━━[0m [1m5:51[0m 2s/step[1m  8/188[0m [37m━━━━━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step [1m 16/188[0m [32m━[0m[37m━━━━━━━━━━━━━━━━━━━[0m [1m1s[0m 7ms/step[1m 24/188[0m [32m━━[0m[37m━━━━━━━━━━━━━━━━━━[0m [1m1s[0m 7ms/step[1m 31/188[0m [32m━━━[0m[37m━━━━━━━━━━━━━━━━━[0m [1m1s[0m 7ms/step[1m 38/188[0m [32m━━━━[0m[37m━━━━━━━━━━━━━━━━[0m [1m1s[0m 7ms/step[1m 45/188[0m [32m━━━━[0m[37m━━━━━━━━━━━━━━━━[0m [1m1s[0m 7ms/step[1m 52/188[0m [32m━━━━━[0m[37m━━━━━━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m 60/188[0m [32m━━━━━━[0m[37m━━━━━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m 67/188[0m [32m━━━━━━━[0m[37m━━━━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m 74/188[0m [32m━━━━━━━[0m[37m━━━━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m 82/188[0m [32m━━━━━━━━[0m[37m━━━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m 89/188[0m [32m━━━━━━━━━[0m[37m━━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m 96/188[0m [32m━━━━━━━━━━[0m[37m━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m103/188[0m [32m━━━━━━━━━━[0m[37m━━━━━━━━━━[0m [1m0s[0m 7ms/step[1m110/188[0m [32m━━━━━━━━━━━[0m[37m━━━━━━━━━[0m [1m0s[0m 7ms/step[1m117/188[0m [32m━━━━━━━━━━━━[0m[37m━━━━━━━━[0m [1m0s[0m 7ms/step[1m124/188[0m [32m━━━━━━━━━━━━━[0m[37m━━━━━━━[0m [1m0s[0m 7ms/step[1m131/188[0m [32m━━━━━━━━━━━━━[0m[37m━━━━━━━[0m [1m0s[0m 7ms/step[1m138/188[0m [32m━━━━━━━━━━━━━━[0m[37m━━━━━━[0m [1m0s[0m 7ms/step[1m145/188[0m [32m━━━━━━━━━━━━━━━[0m[37m━━━━━[0m [1m0s[0m 7ms/step[1m152/188[0m [32m━━━━━━━━━━━━━━━━[0m[37m━━━━[0m [1m0s[0m 7ms/step[1m159/188[0m [32m━━━━━━━━━━━━━━━━[0m[37m━━━━[0m [1m0s[0m 7ms/step[1m166/188[0m [32m━━━━━━━━━━━━━━━━━[0m[37m━━━[0m [1m0s[0m 7ms/step[1m174/188[0m [32m━━━━━━━━━━━━━━━━━━[0m[37m━━[0m [1m0s[0m 7ms/step[1m181/188[0m [32m━━━━━━━━━━━━━━━━━━━[0m[37m━[0m [1m0s[0m 7ms/step[1m188/188[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m0s[0m 12ms/step[1m188/188[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m4s[0m 13ms/step
+Prediction computation time per map : 1.915 s
+
+***********  end pi-DOC predictions  ***************
+****************************************************
+
+Testset (input and outputs,) have been saved to : data/outputs/CNN/CNN1.0.0/predictions  as test_set_x/y.npy
+Predictions have been saved to : data/outputs/CNN/CNN1.0.0/predictions/cnn_cmd
+Mean age absolute error : 0.33 Gyr
+--> Figure predicted age vs true age saved
+Warning: abserr is empty for index 0
+Warning: abserr is empty for index 1
+Warning: abserr is empty for index 2
+Warning: abserr is empty for index 16
+Warning: abserr is empty for index 17
+Warning: abserr is empty for index 18
+Mean distance absolute error : 8.56 kpc
+--> Figure predicted age vs true distance saved

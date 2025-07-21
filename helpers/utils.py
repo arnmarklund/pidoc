@@ -257,46 +257,61 @@ def prep_data(images, info, filters, cmdresolution, smooth = True):
         move_index = 3
     elif cmdresolution == 256:
         move_index = 6
-    
+        
     lums_stds   = standardise_imgs[:3]
     mag_stds    = standardise_imgs[7:10]
     mass_stds   = standardise_imgs[3]
     age_stds    = standardise_dage[0]
     dis_stds    = standardise_dage[1]
 
+    
     if len(filters) == 3:
         #F336W - F475W
         col_stds1   = standardise_imgs[4]
-        CMD_stds1   = standardise_imgs[10+move_index] 
-        CMD_bins1   = (-1.5, 2.0, 19.0, 28.0)    
+        if cmdresolution is not None:
+            CMD_stds1   = standardise_imgs[10+move_index] 
+            CMD_bins1   = (-1.5, 2.0, 19.0, 28.0)    
 
         #F336W - F814W
         col_stds2   = standardise_imgs[5]
-        CMD_stds2   = standardise_imgs[11+move_index] 
-        CMD_bins2   = (0.0, 4.0, 18.0, 25.0)    
+        if cmdresolution is not None:
+            CMD_stds2   = standardise_imgs[11+move_index] 
+            CMD_bins2   = (0.0, 4.0, 18.0, 25.0)    
         
         #F475W - F814W
         col_stds3   = standardise_imgs[6]
-        CMD_stds3   = standardise_imgs[12+move_index]
-        CMD_bins3   = (0.0, 4.0, 19.0, 28.0)    
+        if cmdresolution is not None:
+            CMD_stds3   = standardise_imgs[12+move_index]
+            CMD_bins3   = (0.0, 4.0, 19.0, 28.0)    
 
         col_stds = col_stds1, col_stds2, col_stds3
-        CMD_stds = CMD_stds1, CMD_stds2, CMD_stds3
-        CMD_bins = CMD_bins1, CMD_bins2, CMD_bins3
+        if cmdresolution is not None:            
+            CMD_stds = CMD_stds1, CMD_stds2, CMD_stds3
+            CMD_bins = CMD_bins1, CMD_bins2, CMD_bins3
+        else:
+            CMD_stds = None
+            CMD_bins = None
 
     else:
         if 'F814W' not in filters:
             col_stds = standardise_imgs[4]
-            CMD_stds = standardise_imgs[10+move_index] 
-            CMD_bins = (-1.5, 2.0, 19.0, 28.0)    
+            if cmdresolution is not None:       
+                CMD_stds = standardise_imgs[10+move_index] 
+                CMD_bins = (-1.5, 2.0, 19.0, 28.0)    
         elif 'F475W' not in filters:
-            col_stds = standardise_imgs[5]            
-            CMD_stds = standardise_imgs[11+move_index] 
-            CMD_bins = (0.0, 4.0, 18.0, 25.0)    
+            col_stds = standardise_imgs[5]
+            if cmdresolution is not None:       
+                CMD_stds = standardise_imgs[11+move_index] 
+                CMD_bins = (0.0, 4.0, 18.0, 25.0)    
         elif 'F336W' not in filters:
-            col_stds = standardise_imgs[6]            
-            CMD_stds = standardise_imgs[12+move_index]
-            CMD_bins = (0.0, 4.0, 19.0, 28.0)    
+            col_stds = standardise_imgs[6]
+            if cmdresolution is not None:       
+                CMD_stds = standardise_imgs[12+move_index]
+                CMD_bins = (0.0, 4.0, 19.0, 28.0)    
+        
+        if cmdresolution is None:               
+            CMD_stds = None
+            CMD_bins = None
 
     care_package = (mass_stds,
                     lums_stds,
@@ -327,17 +342,22 @@ def prep_data(images, info, filters, cmdresolution, smooth = True):
         cols2 = mag[filters[0]] - mag[filters[2]]
         cols3 = mag[filters[1]] - mag[filters[2]]
 
-        CMDs1 = hist2d_it(cols1, mag[filters[1]], CMD_bins1, cmdresolution)
-        CMDs2 = hist2d_it(cols2, mag[filters[2]], CMD_bins2, cmdresolution)
-        CMDs3 = hist2d_it(cols3, mag[filters[2]], CMD_bins3, cmdresolution)
+        if cmdresolution is not None:
+            CMDs1 = hist2d_it(cols1, mag[filters[1]], CMD_bins1, cmdresolution)
+            CMDs2 = hist2d_it(cols2, mag[filters[2]], CMD_bins2, cmdresolution)
+            CMDs3 = hist2d_it(cols3, mag[filters[2]], CMD_bins3, cmdresolution)
+            CMDs = CMDs1, CMDs2, CMDs3
+        else:
+            CMDs = None
 
-        cols = cols1, cols2, cols3
-        CMDs = CMDs1, CMDs2, CMDs3
-
+        cols = [cols1, cols2, cols3]
+        
     else:
         cols = mag[filters[0]] - mag[filters[1]]
-        CMDs = hist2d_it(cols, mag[filters[1]], CMD_bins, cmdresolution)
-        
+        if cmdresolution is not None:
+            CMDs = hist2d_it(cols, mag[filters[1]], CMD_bins, cmdresolution)
+        else:
+            CMDs = None
     
     flux_in_Lsuns = {f : np.log10(flux[f].to(u.Lsun/u.kpc**2).value) for f in filters}
 

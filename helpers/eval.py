@@ -86,7 +86,7 @@ def dis_coeff_determination(y_true, y_pred, eps=1e-5):
     SS_tot = keras.ops.sum(keras.ops.square(y_true[...,1] - keras.ops.mean(y_true[...,1])))
     return 1.0 - SS_res / (SS_tot + eps)
 
-@keras.saving.register_keras_serializable() #WARNING renamed to _old -> this is the main one. Change names of the sum versions to use this
+@keras.saving.register_keras_serializable()
 def mass_loss(y_true, y_pred):
     return keras.losses.mean_squared_error(y_true[...,0], y_pred[...,0])
 

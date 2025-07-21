@@ -12,6 +12,7 @@ defaults:
 out_dir : data/outputs/CNN/
 out_mod : CNN1.0.0
 verbose : 1      
+std_col : 1           # standardise colour, default = 1
 
 # Training related
 resume_version: 

@@ -46,6 +46,7 @@ class DataGeneratorWrapper():
                  smoothing,
                  standardise,
                  standardise_dage,
+                 std_col,
                  ):
         
         self.random_threshold = 0       #For switching noised cluster images to clean or no clusters
@@ -70,7 +71,7 @@ class DataGeneratorWrapper():
         self.cmdresolution  = cmdresolution
         self.version        = version.upper()
         self.smoothing      = smoothing
-        
+        self.std_col        = std_col
 
         self.lum_stds1      = standardise[inds[self.filter1]]
         self.lum_stds2      = standardise[inds[self.filter2]]
@@ -156,8 +157,12 @@ class DataGeneratorWrapper():
             
             else:
                 raise ValueError('Somethings real fishy')
+        
+        if self.split != 'test':
+            self._set_epoch_indices()
+        else:
+            self.shuffled = self.indices
 
-        self._set_epoch_indices()
 
     def __iter__(self):
         nbatches = range(0, int(np.ceil(len(self.shuffled) / self.batch_size)))
@@ -168,12 +173,59 @@ class DataGeneratorWrapper():
 
     def _set_epoch_indices(self):
         self.shuffled = np.random.permutation(self.indices)
-        #print("Epoch shuffle preview:", self.shuffled[:5])
+        #TODO: shuffle back_indices as well? 
+        # Do we need to correct photflam values as well in that case?
+        
 
     def get_full_data(self):
         batches = list(self)
         x_batches, y_batches = zip(*batches)
-        x_set = np.concatenate(x_batches, axis=0)
+
+
+        if 'CNN' in self.version:            
+            if self.cmdresolution is not None:
+                if self.filter3 is not None:
+
+                    if any([cmd in self.version for cmd in ['CMD12', 'CMD13', 'CMD23']]):
+                        x1_batches, x2_batches = zip(*x_batches)
+
+                        x1_set  = np.concatenate(x1_batches, axis=0)
+                        x2_set  = np.concatenate(x2_batches, axis=0)                        
+                        x_set   = x1_set, x2_set
+
+                    else:
+                        x1_batches, x2_batches, x3_batches = zip(*x_batches)
+
+                        x1_set  = np.concatenate(x1_batches, axis=0)
+                        x2_set  = np.concatenate(x2_batches, axis=0)
+                        x3_set  = np.concatenate(x3_batches, axis=0)
+                        x_set   = x1_set, x2_set, x3_set
+            else:
+                x1_batches, x2_batches = zip(*x_batches)
+
+                x1_set  = np.concatenate(x1_batches, axis=0)
+                x2_set  = np.concatenate(x2_batches, axis=0)                        
+                x_set   = x1_set, x2_set
+    
+        elif 'CED' in self.version:
+            if self.cmdresolution is not None:
+                if self.filter3 is not None:
+                    if any([cmd in self.version for cmd in ['CMD12', 'CMD13', 'CMD23']]):
+                        raise NotImplementedError()
+                    else:
+                        raise NotImplementedError()
+                else:
+                    x1_batches, x2_batches, x3_batches = zip(*x_batches)
+                    x1_set  = np.concatenate(x1_batches, axis=0)
+                    x2_set  = np.concatenate(x2_batches, axis=0)
+                    x3_set  = np.concatenate(x2_batches, axis=0)
+                    x_set   = x1_set, x2_set, x3_set
+            else:
+                x1_batches, x2_batches = zip(*x_batches)
+                x1_set  = np.concatenate(x1_batches, axis=0)
+                x2_set  = np.concatenate(x2_batches, axis=0)
+                x_set   = x1_set, x2_set
+
         y_set = np.concatenate(y_batches, axis=0)
         return x_set, y_set
 
@@ -225,7 +277,7 @@ class DataGeneratorWrapper():
 
         if self.smoothing:
             for i in range(len(self.filters)):
-                lums_cps[...,i] = gaussian_filter(lums_cps[...,i], (0,4,4))
+                lums_cps[...,i] = np.log10(gaussian_filter(np.power(10,lums_cps[...,i]), (0,4,4)))
 
 
         mag1 = mags[self.filter1]-2.5*np.log10(lums_cps[...,0]/vega[self.filter1])
@@ -237,8 +289,11 @@ class DataGeneratorWrapper():
         CMDs            = hist2d_it(cols, mag2, self.CMDbins1, self.cmdresolution) #F336W - F475W
         CMD_std         = CMDs.copy()
         
-        CMD_std[...,0]  = (CMDs[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1]     #Counts
-        CMD_std[...,1]  = (CMDs[...,1] - self.col_stds1[0]) / self.col_stds1[1]     #Colours
+        CMD_std[...,0]  = (CMDs[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1]     #Counts        
+        if self.std_col:
+            CMD_std[...,1]  = (CMDs[...,1] - self.col_stds1[0]) / self.col_stds1[1]     #Colours
+        else:
+            CMD_std[...,1] = CMDs[...,1].copy()
         CMD_std[...,2]  = (CMDs[...,2] - self.mag_stds2[0]) / self.mag_stds2[1]     #Magnitudes
         
         dage_std        = dage.copy()
@@ -283,7 +338,7 @@ class DataGeneratorWrapper():
 
         if self.smoothing:
             for i in range(len(self.filters)):
-                lums_cps[...,i] = gaussian_filter(lums_cps[...,i], (0,4,4))
+                lums_cps[...,i] = np.log10(gaussian_filter(np.power(10,lums_cps[...,i]), (0,4,4)))
                 
 
         magF336W = mags[self.filter1]-2.5*np.log10(lums_cps[...,0]/vega[self.filter1])
@@ -304,17 +359,26 @@ class DataGeneratorWrapper():
 
         #F336W - F475W
         CMDs1_std[...,0]    = (CMDs1[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1] #Counts
-        CMDs1_std[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
+        if self.std_col:
+            CMDs1_std[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
+        else:
+            CMDs1_std[...,1]    = CMDs1[...,1].copy()
         CMDs1_std[...,2]    = (CMDs1[...,2] - self.mag_stds2[0]) / self.mag_stds2[1] #Magnitudes
         
         #F336W - F814W
         CMDs2_std[...,0]    = (CMDs2[...,0] - self.CMD_stds2[0]) / self.CMD_stds2[1] #Counts
-        CMDs2_std[...,1]    = (CMDs2[...,1] - self.col_stds2[0]) / self.col_stds2[1] #Colours
+        if self.std_col:
+            CMDs2_std[...,1]    = (CMDs2[...,1] - self.col_stds2[0]) / self.col_stds2[1] #Colours
+        else:
+            CMDs2_std[...,1]    = CMDs2[...,1].copy()
         CMDs2_std[...,2]    = (CMDs2[...,2] - self.mag_stds3[0]) / self.mag_stds3[1] #Magnitudes
         
         #F475W - F814W
         CMDs3_std[...,0]    = (CMDs3[...,0] - self.CMD_stds3[0]) / self.CMD_stds3[1] #Counts
-        CMDs3_std[...,1]    = (CMDs3[...,1] - self.col_stds3[0]) / self.col_stds3[1] #Colours
+        if self.std_col:
+            CMDs3_std[...,1]    = (CMDs3[...,1] - self.col_stds3[0]) / self.col_stds3[1] #Colours
+        else:
+            CMDs3_std[...,1]    = CMDs3[...,1].copy()
         CMDs3_std[...,2]    = (CMDs3[...,2] - self.mag_stds3[0]) / self.mag_stds3[1] #Magnitudes
         
         dage_std        = dage.copy()
@@ -381,10 +445,10 @@ class DataGeneratorWrapper():
         
         if self.smoothing:
             for i in range(len(self.filters)):
-                lums[...,i]         = gaussian_filter(lums[...,i], (0,4,4))
+                lums[...,i]         = np.log10(gaussian_filter(np.power(10,lums[...,i]), (0,4,4)))
                 lums_cps[...,i]     = gaussian_filter(lums_cps[...,i], (0,4,4))
-                clean_lums[...,i]   = gaussian_filter(clean_lums[...,i], (0,4,4))
-            mass                    = gaussian_filter(mass, (0,4,4))
+                clean_lums[...,i]   = np.log10(gaussian_filter(np.power(10,clean_lums[...,i]), (0,4,4)))
+            mass                    = np.log10(gaussian_filter(np.power(10,mass), (0,4,4)))
         
         if self.split != 'test':
             rots = np.random.choice(4, mass.shape[0])
@@ -421,7 +485,10 @@ class DataGeneratorWrapper():
             CMDs1_std = CMDs1.copy()
 
             CMDs1_std[...,0]    = (CMDs1[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1] #Counts
-            CMDs1_std[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
+            if self.std_col:
+                CMDs1_std[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
+            else:
+                CMDs1_std[...,1]    = CMDs1[...,1].copy()
             CMDs1_std[...,2]    = (CMDs1[...,2] - self.mag_stds2[0]) / self.mag_stds2[1] #Magnitudes
 
             
@@ -438,7 +505,10 @@ class DataGeneratorWrapper():
 
         #Standardise
         mass_std        = (mass - self.mass_stds[0]) / self.mass_stds[1]
-        cols_std        = (cols - self.col_stds1[0]) / self.col_stds1[1] #normalise colours
+        if self.std_col:
+            cols_std        = (cols - self.col_stds1[0]) / self.col_stds1[1] 
+        else:
+            cols_std        = cols.copy()
         
         del lums, clean_lums, mass, cols #Free up space
         gc.collect()
@@ -467,7 +537,7 @@ def data_wrapper(inputs, wrapper = DataGeneratorWrapper):
     gen._set_epoch_indices()
     return iter(gen)  
 
-def get_inputs(cfg_dset, ngpus, split):
+def get_inputs(cfg_dset, ngpus, split, std_col):
 
     data_dir        = cfg_dset.data_dir
     version         = cfg_dset.version
@@ -512,20 +582,19 @@ def get_inputs(cfg_dset, ngpus, split):
     
     if not smoothing:
         print('Using non-smoothed standardising')
-        standardise     = np.load(os.path.join(dataset_path, 'standardising.npy'))
+        standardise         = np.load(os.path.join(dataset_path, 'standardising.npy'))
     else:
         print('Using smoothed standardising')
-        standardise     = np.load(os.path.join(dataset_path,'standardising_smoothed.npy'))
+        standardise         = np.load(os.path.join(dataset_path,'standardising_smoothed.npy'))
     
-    print('Stds images ',standardise)
+    print('Stds images \n', standardise)
 
     if 'CNN' in version.upper():
-        standardise_dage        = np.load(os.path.join(dataset_path,'standardising_dage.npy'))
-        print('Stds info ', standardise_dage)
+        standardise_dage    = np.load(os.path.join(dataset_path,'standardising_dage.npy'))
+        print('Stds age and distance \n', standardise_dage)
     else:
         standardise_dage = None
     
-
     train_inputs = (
         data_dir, 
         np.arange(n_train), 
@@ -541,9 +610,9 @@ def get_inputs(cfg_dset, ngpus, split):
         version,
         smoothing,
         standardise,
-        standardise_dage
+        standardise_dage,
+        std_col
         )
-
 
     val_inputs = (
         data_dir,
@@ -560,7 +629,8 @@ def get_inputs(cfg_dset, ngpus, split):
         version,
         smoothing,
         standardise,
-        standardise_dage        
+        standardise_dage,
+        std_col
         )
 
     test_inputs = (
@@ -578,19 +648,18 @@ def get_inputs(cfg_dset, ngpus, split):
         version,
         smoothing,
         standardise,
-        standardise_dage
+        standardise_dage,
+        std_col
         )
 
-    split_return = np.isin(['train', 'val', 'test'], split.lower())
-    return [train_inputs, val_inputs, test_inputs][split_return]
+    split_return = [sp in split.lower() for sp in ['train', 'val', 'test']]
+    all_inputs  = [train_inputs, val_inputs, test_inputs]
+    return [inp for inp, keep in zip(all_inputs, split_return) if keep]
 
+def build_dataset(cfg_dset, ngpus = 1, std_col = True):
 
-def build_dataset(cfg_dset, ngpus = 1):
-
-    train_inputs, val_inputs = get_inputs(cfg_dset, ngpus, 'train val')
-
-    # Get the output signature based on inputs
-    output_signature = get_output_signature(cfg_dset)
+    train_inputs, val_inputs    = get_inputs(cfg_dset, ngpus, 'train val', std_col)
+    output_signature            = get_output_signature(cfg_dset)
 
     train_dataset = tf.data.Dataset.from_generator(
         lambda: data_wrapper(train_inputs), 

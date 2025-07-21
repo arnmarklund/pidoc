@@ -1,5 +1,7 @@
+Built with CUDA: True
+GPU available: [PhysicalDevice(name='/physical_device:GPU:0', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:1', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:2', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:3', device_type='GPU')]
 out_dir: data/outputs/CNN/
-out_mod: CNN1.0.1
+out_mod: CNN1.0.0
 verbose: 1
 resume_version: null
 plot_predictions: 1
@@ -32,18 +34,20 @@ dset:
   - F336W
   - F475W
   - F814W
-  batch_size: 16
+  batch_size: 32
   chunk_size: null
-  smoothing: 1
+  smoothing: 0
   n_train_set: null
   n_val_set: null
   subresolution: 300
   cmdresolution: 64
 
 weight: 0.5
-Number of devices: 1
+Number of devices: 4
+batch_size_tot 128
 Using non-smoothed standardising
-Stds images  [[-6.18802     1.5131431 ]
+Stds images 
+ [[-6.18802     1.5131431 ]
  [-6.1419964   1.3544468 ]
  [-6.4009476   1.3277949 ]
  [-6.1187935   7.35319   ]
@@ -62,26 +66,29 @@ Stds images  [[-6.18802     1.5131431 ]
  [ 8.055677   11.04195   ]
  [ 7.9841294   9.679924  ]
  [ 8.60699    10.691354  ]]
-Stds age and distan  [[  6.625767   4.19158 ]
+Stds age and distance 
+ [[  6.625767   4.19158 ]
  [784.86743   24.958084]]
 
 ****************************************************
 *******  compute predictions with pi-DOC  ********
 
-total number of maps used as input: 6000
+total number of maps used as input: 3
 - - - - - - - - - - - - - - - - - - - - - - - - - 
                  start predictions                
 - - - - - - - - - - - - - - - - - - - - - - - - 
 
-[1m1/1[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m0s[0m 209s/step[1m1/1[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m210s[0m 210s/step
-Prediction computation time per map : 0.073 s
+[1m  1/188[0m [37m━━━━━━━━━━━━━━━━━━━━[0m [1m6:48[0m 2s/step[1m  8/188[0m [37m━━━━━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step [1m 15/188[0m [32m━[0m[37m━━━━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 22/188[0m [32m━━[0m[37m━━━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 29/188[0m [32m━━━[0m[37m━━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 36/188[0m [32m━━━[0m[37m━━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 43/188[0m [32m━━━━[0m[37m━━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 50/188[0m [32m━━━━━[0m[37m━━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 57/188[0m [32m━━━━━━[0m[37m━━━━━━━━━━━━━━[0m [1m1s[0m 8ms/step[1m 64/188[0m [32m━━━━━━[0m[37m━━━━━━━━━━━━━━[0m [1m0s[0m 8ms/step[1m 71/188[0m [32m━━━━━━━[0m[37m━━━━━━━━━━━━━[0m [1m0s[0m 8ms/step[1m 78/188[0m [32m━━━━━━━━[0m[37m━━━━━━━━━━━━[0m [1m0s[0m 8ms/step[1m 84/188[0m [32m━━━━━━━━[0m[37m━━━━━━━━━━━━[0m [1m0s[0m 8ms/step[1m 91/188[0m [32m━━━━━━━━━[0m[37m━━━━━━━━━━━[0m [1m0s[0m 8ms/step[1m 98/188[0m [32m━━━━━━━━━━[0m[37m━━━━━━━━━━[0m [1m0s[0m 8ms/step[1m105/188[0m [32m━━━━━━━━━━━[0m[37m━━━━━━━━━[0m [1m0s[0m 8ms/step[1m112/188[0m [32m━━━━━━━━━━━[0m[37m━━━━━━━━━[0m [1m0s[0m 8ms/step[1m119/188[0m [32m━━━━━━━━━━━━[0m[37m━━━━━━━━[0m [1m0s[0m 8ms/step[1m126/188[0m [32m━━━━━━━━━━━━━[0m[37m━━━━━━━[0m [1m0s[0m 8ms/step[1m133/188[0m [32m━━━━━━━━━━━━━━[0m[37m━━━━━━[0m [1m0s[0m 8ms/step[1m140/188[0m [32m━━━━━━━━━━━━━━[0m[37m━━━━━━[0m [1m0s[0m 8ms/step[1m147/188[0m [32m━━━━━━━━━━━━━━━[0m[37m━━━━━[0m [1m0s[0m 8ms/step[1m154/188[0m [32m━━━━━━━━━━━━━━━━[0m[37m━━━━[0m [1m0s[0m 8ms/step[1m161/188[0m [32m━━━━━━━━━━━━━━━━━[0m[37m━━━[0m [1m0s[0m 8ms/step[1m168/188[0m [32m━━━━━━━━━━━━━━━━━[0m[37m━━━[0m [1m0s[0m 8ms/step[1m175/188[0m [32m━━━━━━━━━━━━━━━━━━[0m[37m━━[0m [1m0s[0m 8ms/step[1m182/188[0m [32m━━━━━━━━━━━━━━━━━━━[0m[37m━[0m [1m0s[0m 8ms/step[1m188/188[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m0s[0m 13ms/step[1m188/188[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m5s[0m 14ms/step
+Prediction computation time per map : 2.091 s
 
 ***********  end pi-DOC predictions  ***************
 ****************************************************
 
-Predictions have been saved to : data/outputs/CNN/CNN1.0.1/predictions/cnn_cmd
+Predictions have been saved to : data/outputs/CNN/CNN1.0.0/predictions/cnn_cmd
+batch_size_tot 32
 Using non-smoothed standardising
-Stds images  [[-6.18802     1.5131431 ]
+Stds images 
+ [[-6.18802     1.5131431 ]
  [-6.1419964   1.3544468 ]
  [-6.4009476   1.3277949 ]
  [-6.1187935   7.35319   ]
@@ -100,21 +107,16 @@ Stds images  [[-6.18802     1.5131431 ]
  [ 8.055677   11.04195   ]
  [ 7.9841294   9.679924  ]
  [ 8.60699    10.691354  ]]
-Stds age and distan  [[  6.625767   4.19158 ]
+Stds age and distance 
+ [[  6.625767   4.19158 ]
  [784.86743   24.958084]]
-Warning: abserr is empty for index 0
-Warning: abserr is empty for index 17
-Warning: abserr is empty for index 18
-Mean age absolute error : 4.12 Gyr
+Mean age absolute error : 0.33 Gyr
 --> Figure predicted age vs true age saved
 Warning: abserr is empty for index 0
+Warning: abserr is empty for index 1
 Warning: abserr is empty for index 2
-Warning: abserr is empty for index 3
-Warning: abserr is empty for index 4
-Warning: abserr is empty for index 5
-Warning: abserr is empty for index 14
 Warning: abserr is empty for index 16
 Warning: abserr is empty for index 17
 Warning: abserr is empty for index 18
-Mean distance absolute error : 38.69 kpc
+Mean distance absolute error : 8.58 kpc
 --> Figure predicted age vs true distance saved

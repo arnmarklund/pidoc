@@ -4,9 +4,11 @@ import os
 os.environ["KERAS_BACKEND"] = "tensorflow"
 
 import numpy as np
+from pandas import read_csv
+from astropy.table import Table
 
 import tensorflow as tf
-from keras.models import load_model, model_from_json
+from keras.models import model_from_json
 
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
@@ -34,9 +36,6 @@ inds = {'F336W' : 0,
 
 
 def make_predictions(cfg, model_path):
-
-
-    #TODO: make model_path find the best/last on its own?
 
     filters = [f.upper() for f in cfg.dset.filters]
 
@@ -79,12 +78,12 @@ def make_predictions(cfg, model_path):
         model           = model_from_json(loaded_model, custom_objects=custom_objects)
         model.load_weights(os.path.join(model_path, f'{cfg.model_version}.weights.h5'))
 
-
-        test_inputs = gen.get_inputs(cfg.dset, ngpus, 'test')
+        test_inputs = gen.get_inputs(cfg.dset, ngpus, 'test', cfg.std_col)[0]
 
         predict_gen     = gen.DataGeneratorWrapper(*test_inputs)
         x_set, y_set    = predict_gen.get_full_data()
-        Nimgs           = len(x_set)
+        
+        Nimgs           = y_set.shape[0]
         print('\n****************************************************')
         print('*******  compute predictions with pi-DOC  ********\n')
         print('total number of maps used as input:', Nimgs)
@@ -102,6 +101,7 @@ def make_predictions(cfg, model_path):
         print('***********  end pi-DOC predictions  ***************')
         print('****************************************************\n')
 
+
     if 'CNN' in cfg.dset.version.upper():
 
         age_std = predict_gen.age_stds
@@ -111,9 +111,18 @@ def make_predictions(cfg, model_path):
         predictions[:,0] = predictions[:,0]*age_std[1]+age_std[0]
         predictions[:,1] = predictions[:,1]*dis_std[1]+dis_std[0]
 
+        age_test = y_set[:,0] *age_std[1]+age_std[0]
+        dis_test = y_set[:,1] *dis_std[1]+dis_std[0]
+
+        x_out = x_set #TODO: Need to unstandardise the CMDs, but also needs if statements (filters, cmdresolutions etc.)
+        y_out = np.concatenate([age_test[...,None], dis_test[...,None]], axis=-1)
+
+
     elif 'CED' in cfg.dset.version.upper():
 
         mass_std = predict_gen.mass_stds
+        cols_std = predict_gen.col_stds1
+
         if cfg.dset.cmdresolution:
             lums_std = predict_gen.lum_stds2 #Change the DataGenerator to clean magnitudes?
         else:
@@ -123,22 +132,238 @@ def make_predictions(cfg, model_path):
         predictions[...,0] = predictions[...,0]*mass_std[1]+mass_std[0]
         predictions[...,1] = predictions[...,1]*lums_std[1]+lums_std[0]
 
+        flux_test = x_set[0]*lums_std[1]+lums_std[0]
+        cols_test = x_set[1]*cols_std[1]+cols_std[0]
+
+        mass_test = y_set[...,0]*mass_std[1]+mass_std[0]
+        lums_test = y_set[...,1]*lums_std[1]+lums_std[0]
+
+        x_out = np.concatenate([flux_test[...,None], cols_test[...,None]], axis=-1)
+        y_out = np.concatenate([mass_test[...,None], lums_test[...,None]], axis=-1)
+
 
     #Save the predictions
     outd = os.path.join(cfg.out_dir, cfg.out_mod, 'predictions')
     utils.create_dir(outd)
 
+    #Save the test sets:
+    np.save(os.path.join(outd, 'test_set_x.npy'), x_out)
+    np.save(os.path.join(outd, 'test_set_y.npy'), y_out)
+    print(f'Testset (input and outputs,) have been saved to :', outd, ' as test_set_x/y.npy')
+
     outf = os.path.join(outd, cfg.dset.version.lower())
     np.save(outf, predictions)
     print(f'Predictions have been saved to :', outf)
-    return outd, predictions
+    return outd, predictions, (x_out, y_out)
+
+
+def make_predictions_real(
+        cfg, 
+        model_path,         
+        out_path
+        ):
+    
+    """ Custom version of make_predictions() to make pi-DOC predictions for real images of GCs
+    """
+
+    clusters    = np.load(os.path.join(cfg.dset.data_dir, 'GCs.npy'))
+    df          = read_csv(os.path.join(cfg.dset.data_dir,'GCinfo.csv'))
+    myGCs       = Table.from_pandas(df)
+    del df
+
+    all_data = utils.prep_data(
+        clusters, 
+        myGCs, 
+        cfg.dset.filters, 
+        cfg.dset.cmdresolution, 
+        cfg.dset.smoothing)
+
+    (mag, fluxLsuns, cols, CMDs, 
+    (mass_stds,
+    lums_stds,
+    mag_stds ,
+    col_stds ,
+    CMD_stds ,
+    CMD_bins ,
+    age_stds , 
+    dis_stds )) = all_data
+
+
+    #Standardise the data
+
+    mag_std = mag.copy()
+    fluxLsuns_std = fluxLsuns.copy()
+    cols_std      = cols.copy()
+    #Normalize
+    for i,f in enumerate(cfg.dset.filters):
+        j = inds[f]
+        mag_std[f]          = (mag[f] - mag_stds[j][0]) / mag_stds[j][1]
+        fluxLsuns_std[f]    = (fluxLsuns[f] - lums_stds[j][0]) / lums_stds[j][1]
+        print(fluxLsuns[f].shape)
+        if len(cfg.dset.filters) == 3:
+            cols_std[i]         = (cols[i] - col_stds[i][0]) / col_stds[i][1]
+
+            if cfg.dset.cmdresolution is not None:
+                CMDs[i][...,0]  = (CMDs[i][...,0] - CMD_stds[i][0]) / CMD_stds[i][1]
+            
+                if cfg.std_col:
+                    CMDs[i][...,1]  = (CMDs[i][...,1] - col_stds[i][0]) / col_stds[i][1]
+
+                if i == 0:
+                    magnr = 1
+                else:
+                    magnr = 2
+
+                CMDs[i][...,2]  = (CMDs[i][...,2] - mag_stds[magnr][0]) / mag_stds[magnr][1]
+
+    if len(cfg.dset.filters) != 3:
+        j = inds[cfg.dset.filters[1]]
+        cols_std = (cols - col_stds[0]) / col_stds[1]
+
+        print(np.min(fluxLsuns['F814W']), np.mean(fluxLsuns['F814W']), np.max(fluxLsuns['F814W']))
+        print(np.min(cols), np.mean(cols), np.max(cols))
+
+        if cfg.dset.cmdresolution is not None:
+            CMDs[...,0]  = (CMDs[...,0] - CMD_stds[0]) / CMD_stds[1]
+            CMDs[...,1]  = (CMDs[...,1] - col_stds[0]) / col_stds[1]
+            CMDs[...,2]  = (CMDs[...,2] - mag_stds[j][0]) / mag_stds[j][1]
+
+        
+    if 'CNN' in cfg.dset.version:
+        if cfg.dset.cmdresolution is not None:
+            x_set = CMDs
+            print(CMDs)
+        else:
+            raise NotImplementedError()
+    elif 'CED' in cfg.dset.version:
+        if cfg.dset.cmdresolution is not None:
+            raise NotImplementedError()
+        else:        
+            x_set = [fluxLsuns_std[cfg.dset.filters[1]], cols_std]          
+            print('flux and cols')
+            print(np.min(x_set[0]), np.mean(x_set[0]), np.max(x_set[0]))
+            print(np.min(x_set[1]), np.mean(x_set[1]), np.max(x_set[1]))
+
+
+    custom_objects = {}
+    # Optimizer and model compilation with losses / val metrics
+    
+    for l in cfg.optim.loss_fn:
+        loss_fn = getattr(pidoc_eval, l)
+        
+        if isclass(loss_fn):
+            
+            if "weight" in signature(loss_fn.__init__).parameters: 
+                print('weight:', cfg.optim.loss_weight)
+                loss_fn = loss_fn(weight=cfg.optim.loss_weight)
+            else:
+                loss_fn = loss_fn()
+                        
+        custom_objects[l] = loss_fn
+
+    for m in cfg.optim.metrics:
+        
+        metric_fn = getattr(pidoc_eval, m)
+
+        if isclass(metric_fn):
+            metric_fn = metric_fn()
+
+        custom_objects[m] = metric_fn
+
+    # Initialize the paralell GPU strategy
+    strategy = tf.distribute.MirroredStrategy()
+    ngpus = strategy.num_replicas_in_sync
+    print("Number of devices: {}".format(ngpus))
+
+    with strategy.scope():
+
+        #Define the model
+        json_file       = open(os.path.join(model_path, 'model.json'), 'r')
+        loaded_model    = json_file.read()
+        json_file.close()
+        model           = model_from_json(loaded_model, custom_objects=custom_objects)
+        model.load_weights(os.path.join(model_path, f'{cfg.model_version}.weights.h5'))
+
+        Nimgs           = mag[cfg.dset.filters[0]].shape[0]
+        print('\n****************************************************')
+        print('*******  compute predictions with pi-DOC  ********\n')
+        print('total number of maps used as input:', Nimgs)
+
+        start_prediction = time.time()
+
+        print('- - - - - - - - - - - - - - - - - - - - - - - - - ')
+        print('                 start predictions                ')
+        print('- - - - - - - - - - - - - - - - - - - - - - - - \n')
+        
+        predictions = model.predict(x_set, verbose=1)
+
+        print('Prediction computation time per map : {:.3f} s'.format((time.time()-start_prediction)/Nimgs)+'\n')
+
+        print('***********  end pi-DOC predictions  ***************')
+        print('****************************************************\n')
+
+
+    if 'CNN' in cfg.dset.version: #TODO: CMDs as well
+        
+        Ages = predictions[:,0] * age_stds[1] + age_stds[0]
+        Dist = predictions[:,1] * dis_stds[1] + dis_stds[0]
+        
+        y_set = np.concatenate([Ages[...,None], Dist[...,None]], axis=-1)
+
+        np.save(os.path.join(out_path, 'age_dis.npy'), y_set)
+
+    elif 'CED' in cfg.dset.version:
+        if len(cfg.dset.filters) == 3:
+            raise NotImplementedError
+        else:
+            j = inds[cfg.dset.filters[1]]
+
+            print('Mass and Flux')
+            print(np.min(predictions[...,0]), np.mean(predictions[...,0]), np.max(predictions[...,0]))
+            print(np.min(predictions[...,1]), np.mean(predictions[...,1]), np.max(predictions[...,1]))
+            print(predictions.shape)
+            
+            Mass            = predictions[...,0] * mass_stds[1] + mass_stds[0]
+            Flux            = predictions[...,1] * lums_stds[j][1] + lums_stds[j][0]
+
+
+            print('Mass and Flux 2')
+            print(np.min(Mass), np.mean(Mass), np.max(Mass))
+            print(np.min(Flux), np.mean(Flux), np.max(Flux))
+
+            y_set = np.concatenate(
+                [fluxLsuns[cfg.dset.filters[1]][...,None],
+                 cols[...,None],
+                 Mass[...,None],
+                 Flux[...,None]], axis = -1)
+
+
+            np.save(os.path.join(out_path, 'images.npy'), y_set)
+
+
+    return None
+
 
 ### Mosaic 
 
-def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceage_testset,
-                              prediction_M,prediction_B,prediction_distance_age, seed = 0,
-                              vminL=-6,vmaxL=-3,vminM=-1.5,vmaxM=0.75):
-    '''Displays a mosaic of 4 maps next to each other, the first row being the flux mass (used as input of pi-DOC), the second row is the true mass map and the third row the predicted mass map. True and predicted age/distance are plotted as labels.
+def display_mosaic_prediction(
+        pathimage,
+        L_testset,
+        M_testset,
+        B_testset,
+        age_testset,
+        dis_testset,
+        prediction_M,
+        prediction_B,
+        prediction_age, 
+        prediction_dis, 
+        seed = 0,
+        vminL=-6,
+        vmaxL=-3,
+        vminM=-1.5,
+        vmaxM=0.75,
+        filters = 'F814W'):
+    '''Displays a mosaic of 4 maps next to each other, the first row being the flux mass (part of input for pi-DOC), the second row is the true mass map and the third row the predicted mass map. True and predicted age/distance are plotted as labels.
     pathimage: location of the saved figure with the name of "mosaic_predictions_maps.png"
     L_testset: input flux maps
     M_testset: true mass maps of the input luminosity maps
@@ -146,11 +371,14 @@ def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceag
     prediction_M: mass maps predicted by pi-DOC
     prediction_distance_age: ange and distances predicted by pi-DOC
     '''
-    title_font  =  {'size':'7','color':'white'}
-    distance_font = {'size':'5.5','color':'yellow'}
-    age_font = {'size':'5.5','color':'red'}
-    map_label_font = {'size':'7','color':'white'}
+    title_font  =  {'size':'15','color':'white'}
+    distance_font = {'size':'10','color':'yellow'}
+    age_font = {'size':'10','color':'red'}
+    mass_font = {'size':'10','color':'white'}
+    map_label_font = {'size':'15','color':'white'}
     
+    label_font = {'size':'15', 'color':'black'}
+
     if seed:
         np.random.seed(seed)
     
@@ -161,9 +389,9 @@ def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceag
     maps_tot=np.shape(M_testset)[0]
     start_maps = np.random.choice(range(0, maps_tot), n)
 
-    fig,ax  =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row')
+    fig,ax  =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row', figsize = (3*n, 9))
         
-    fig2,ax2  =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row')
+    fig2,ax2  =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row', figsize = (3*n, 9))
     
     map_label = ['a','b','c','d']
     
@@ -171,8 +399,8 @@ def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceag
         #plot the 4 selected luminosity maps
         im1a = ax[0,j].imshow(L_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
         im1b = ax2[0,j].imshow(L_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
-        ax[0,0].text(-5,10,'Input flux',title_font)
-        ax2[0,0].text(-5,10,'Input flux',title_font)
+        ax[0,0].text(0,10,'Input flux',title_font, ha='center')
+        ax2[0,0].text(0,10,'Input flux',title_font, ha='center')
         
         
         ax[0,j].text(-10,-11,'({})'.format(map_label[j]),map_label_font)
@@ -180,33 +408,43 @@ def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceag
        
         #plot the 4 corresponding true mass maps + labels of their true distance and age values
         im2a = ax[1,j].imshow(M_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM)
-        t = ax[1,j].text(-10,-11,'D = {:.1f} kpc'.format(distanceage_testset[start_maps[j]][1]),distance_font)
+        t = ax[1,j].text(-11,-11,'D = {:.1f} kpc'.format(dis_testset[start_maps[j]]),distance_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        t = ax[1,j].text(3,-11,'A = {:.1f} Gyr'.format(distanceage_testset[start_maps[j]][0]),age_font)
+        t = ax[1,j].text(2,-11,'A = {:.1f} Gyr'.format(age_testset[start_maps[j]]),age_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        ax[1,0].text(-5,10,'Real mass',title_font)
+        t = ax[1,j].text(-11,-8,rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_testset[start_maps[j]]).sum()):.1f}', mass_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        
+        ax[1,0].text(0,10,'Real mass',title_font, ha='center')
         
         
         print('B:', np.min(B_testset[start_maps[j]]), np.mean(B_testset[start_maps[j]]), np.max(B_testset[start_maps[j]]))
         im2b = ax2[1,j].imshow(B_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
-        t = ax2[1,j].text(-10,-11,'D = {:.1f} kpc'.format(distanceage_testset[start_maps[j]][1]),distance_font)
+        t = ax2[1,j].text(-11,-11,'D = {:.1f} kpc'.format(dis_testset[start_maps[j]]),distance_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        t = ax2[1,j].text(3,-11,'A = {:.1f} Gyr'.format(distanceage_testset[start_maps[j]][0]),age_font)
+        t = ax2[1,j].text(2,-11,'A = {:.1f} Gyr'.format(age_testset[start_maps[j]]),age_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        ax2[1,0].text(-5,10,'Real Cluster',title_font)    
+        t = ax2[1,j].text(-11,-8,rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(np.power(10,B_testset[start_maps[j]]).sum()*4*np.pi*(dis_testset[start_maps[j]])**2):.1f}', mass_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))        
+        
+        ax2[1,0].text(0,10,'Real Cluster',title_font, ha='center')    
     
         
        
         #plot the 4 corresponding predicted mass maps from pi-DOC + labels with their predicted distance and age values
         im3a = ax[2,j].imshow(prediction_M[start_maps[j]],extent = [-12,12,-12,12],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM)
-        ax[2,0].text(-13,17,'Predicted mass',title_font)
+        ax[2,0].text(0,10,'Predicted mass',title_font, ha='center')
         
-        ax[2,j].set_xlabel('x (arcsec)')
-        t = ax[2,j].text(-10,-11,'D = {:.1f} kpc'.format(prediction_distance_age[start_maps[j]][1]),distance_font)
+        ax[2,j].set_xlabel('x (arcsec)', fontdict = label_font)
+        t = ax[2,j].text(-11,-11,'D = {:.1f} kpc'.format(prediction_dis[start_maps[j]]),distance_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        t = ax[2,j].text(3,-11,'A = {:.1f} Gyr'.format(prediction_distance_age[start_maps[j]][0]),age_font)
+        t = ax[2,j].text(2,-11,'A = {:.1f} Gyr'.format(prediction_age[start_maps[j]]),age_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        t = ax[2,j].text(-11,-8,rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,prediction_M[start_maps[j]]).sum()):.1f}', mass_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
         
+
+
         ax[2,0].set_xticks([-10,0,10])
         ax[2,0].set_xticklabels([-10,0,10])
         if(j>0):
@@ -217,14 +455,17 @@ def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceag
             ax[2,j].set_xticklabels([-10,0,10])
 
         im3b = ax2[2,j].imshow(prediction_B[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
-        ax2[2,0].text(-13,17,'Predicted Cluster',title_font)
+        ax2[2,0].text(0,10,'Predicted Cluster',title_font, ha='center')
         
-        ax2[2,j].set_xlabel('x (arcsec)')
-        t = ax2[2,j].text(-10,-11,'D = {:.1f} kpc'.format(prediction_distance_age[start_maps[j]][1]),distance_font)
+        ax2[2,j].set_xlabel('x (arcsec)', fontdict = label_font)
+        t = ax2[2,j].text(-11,-11,'D = {:.1f} kpc'.format(prediction_dis[start_maps[j]]),distance_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        t = ax2[2,j].text(3,-11,'A = {:.1f} Gyr'.format(prediction_distance_age[start_maps[j]][0]),age_font)
+        t = ax2[2,j].text(2,-11,'A = {:.1f} Gyr'.format(prediction_age[start_maps[j]]),age_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
-        
+        t = ax2[2,j].text(-11,-8,rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(np.power(10,prediction_B[start_maps[j]]).sum()*4*np.pi*(prediction_dis[start_maps[j]])**2):.1f}', mass_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))        
+            
+
         ax2[2,0].set_xticks([-10,0,10,])
         ax2[2,0].set_xticklabels([-10,0,10])
         if(j>0):
@@ -235,27 +476,31 @@ def display_mosaic_prediction(pathimage,L_testset,M_testset,B_testset,distanceag
             ax2[2,j].set_xticklabels([-10,0,10])
     
     for j in range(3):
-        ax[j,0].set_ylabel('y (arcsec)')
-        ax2[j,0].set_ylabel('y (arcsec)')
+        ax[j,0].set_ylabel('y (arcsec)', fontdict = label_font)
+        ax2[j,0].set_ylabel('y (arcsec)', fontdict = label_font)
 
-    colorbar(im1a,r'$log_{10}(F/L_{\odot} kpc^{2})$')
-    colorbar(im2a,r'$log_{10}(\Sigma/\mathrm{M}_{\odot} \mathrm{kpc}^{2})$')
-    colorbar(im3a,r'$log_{10}(\Sigma/\mathrm{M}_{\odot} \mathrm{kpc}^{2})$')
-    fig.subplots_adjust(wspace = 0,hspace = 0)
-    fig.suptitle('Top: V-band flux maps \n Middle: true mass maps, distance and age \n Bottom: predicted mass maps, distance and age',fontsize=10)
-    fig.savefig(pathimage+'mosaic_predictions_maps_{}-{}-{}-{}.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]),dpi=300)
+    colorbar(im1a,r'$log_{10}(F/L_{\odot} kpc^{2})$',fontsize=label_font['size'])
+    colorbar(im2a,r'$log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'])
+    colorbar(im3a,r'$log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'])
+    fig.subplots_adjust(wspace = 0.02, hspace = 0.02)
+    fig.suptitle(f'Top: {filters} flux maps \n Middle: true mass maps, distance and age \n Bottom: predicted mass maps, distance and age',size = label_font['size'])
     
-    print('--> Figure of 4 mass maps, with distance and age predictions saved: '+pathimage+'mosaic_predictions_maps_{}-{}-{}-{}.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]))
+    savedpath = os.path.join(pathimage,'mosaic_predictions_maps_{}-{}-{}-{}.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]))
+    fig.savefig(savedpath,dpi=300)
+    
+    print('--> Figure of 4 mass maps, with distance and age predictions saved: ', savedpath)
     
     #cluster
-    colorbar(im1b,r'$log_{10}(F/L_{\odot} kpc^{2})$')
-    colorbar(im2b,r'$log_{10}(F/L_{\odot} kpc^{2})$')
-    colorbar(im3b,r'$log_{10}(F/L_{\odot} kpc^{2})$')
-    fig2.subplots_adjust(wspace = 0,hspace = 0)
-    fig2.suptitle('Top: V-band flux maps \n Middle: true cluster, distance and age \n Bottom: predicted cluster, distance and age',fontsize=10)
-    fig2.savefig(pathimage+'mosaic_predictions_maps_cluster_{}-{}-{}-{}.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]),dpi=300)
+    colorbar(im1b,r'$log_{10}(F/L_{\odot} kpc^{2})$',fontsize=label_font['size'])
+    colorbar(im2b,r'$log_{10}(F/L_{\odot} kpc^{2})$',fontsize=label_font['size'])
+    colorbar(im3b,r'$log_{10}(F/L_{\odot} kpc^{2})$',fontsize=label_font['size'])
+    fig2.subplots_adjust(wspace = 0.02, hspace = 0.02)
+    fig2.suptitle(f'Top: {filters} flux maps \n Middle: true cluster, distance and age \n Bottom: predicted cluster, distance and age',size = label_font['size'])
     
-    print('--> Figure of 4 mass maps, with distance and age predictions saved: '+pathimage+'mosaic_predictions_maps_cluster_{}-{}-{}-{}.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]))
+    savedpath2 = os.path.join(pathimage,'mosaic_predictions_maps_cluster_{}-{}-{}-{}.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]))
+    fig2.savefig(savedpath2, dpi=300)
+    
+    print('--> Figure of 4 flux maps, with distance and age predictions saved: ', savedpath2)
     
     return
 
@@ -346,7 +591,7 @@ def display_predicted_vs_true_age(pathimage,age_testset,age_prediction, cmap = '
     table = [['Mean absolute error (Gyr)','Minimum absolute error (Gyr)','Maximum absolute error (Gyr)',
               'Min min error (Gyr)', 'Min max error (Gyr)', 'Max min error (Gyr)', 'Max max error (Gyr)'],
              [meanerrory_all,minerrory_all,maxerrory_all, minmin_all, minmax_all, maxmin_all, maxmax_all]]
-    with open(pathimage+'predicted_vs_true_age.txt', 'w') as f:
+    with open(os.path.join(pathimage,'predicted_vs_true_age.txt'), 'w') as f:
         f.write(tabulate(table,headers = 'firstrow'))
 
     # Display the figure
@@ -385,7 +630,7 @@ def display_predicted_vs_true_age(pathimage,age_testset,age_prediction, cmap = '
     plt.subplots_adjust(top = 0.88,wspace = 0.4, hspace = 0.2)
     
     if save:
-        fig.savefig(pathimage+save+'Age_true_vs_predicted.png')
+        fig.savefig(os.path.join(pathimage,save+'Age_true_vs_predicted.png'), dpi=300)
 
         print('--> Figure predicted age vs true age saved')
     return
@@ -473,7 +718,7 @@ def display_predicted_vs_true_dis(pathimage,dis_testset,dis_prediction, cmap = '
     table = [['Mean absolute error (kpc)','Minimum absolute error (kpc)','Maximum absolute error (kpc)',
               'Min min error (kpc)', 'Min max error (kpc)', 'Max min error (kpc)', 'Max max error (kpc)'],
              [meanerrory_all,minerrory_all,maxerrory_all, minmin_all, minmax_all, maxmin_all, maxmax_all]]
-    with open(pathimage+'predicted_vs_true_dis.txt', 'w') as f:
+    with open(os.path.join(pathimage,'predicted_vs_true_dis.txt'), 'w') as f:
         f.write(tabulate(table,headers = 'firstrow'))
 
     # Display the figure
@@ -512,7 +757,7 @@ def display_predicted_vs_true_dis(pathimage,dis_testset,dis_prediction, cmap = '
     plt.subplots_adjust(top = 0.88,wspace = 0.4, hspace = 0.2)
     
     if save:
-        fig.savefig(pathimage+save+'Distance_true_vs_predicted.png')
+        fig.savefig(os.path.join(pathimage,save+'Distance_true_vs_predicted.png'), dpi=300)
 
         print('--> Figure predicted age vs true distance saved')
     return
@@ -583,7 +828,7 @@ def display_predicted_vs_true_mass(pathimage,M_testset,prediction_M,vminM=-2.0,v
 
     # Saving stastics tables in a .txt file
     table = [['Avg % error','Min % error','Max % error'],[meanerrory_all,minerrory_all,maxerrory_all]]
-    with open(pathimage+'predicted_vs_true_mass.txt', 'w') as f:
+    with open(os.path.join(pathimage+'predicted_vs_true_mass.txt'), 'w') as f:
         f.write(tabulate(table,headers = 'firstrow'))
 
     # Display the figure
@@ -622,7 +867,7 @@ def display_predicted_vs_true_mass(pathimage,M_testset,prediction_M,vminM=-2.0,v
     plt.subplots_adjust(top = 0.88,wspace = 0.4, hspace = 0.2)
     
     if save:
-        fig.savefig(pathimage+save+'Mass_map_true_vs_predicted.png', bbox_inches  =  "tight")
+        fig.savefig(os.path.join(pathimage,save+'Mass_map_true_vs_predicted.png'), bbox_inches  =  "tight", dpi=300)
 
         print('--> Figure pixel-by-pixel predicted mass vs. true mass saved')
     return
@@ -696,7 +941,7 @@ def display_predicted_vs_true_cluster(pathimage,B_testset,prediction_B,vminB=-8.
 
     # Saving stastics tables in a .txt file
     table = [['Avg % error','Min % error','Max % error'],[meanerrory_all,minerrory_all,maxerrory_all]]
-    with open(pathimage+'predicted_vs_true_cluster.txt', 'w') as f:
+    with open(os.path.join(pathimage,'predicted_vs_true_cluster.txt'), 'w') as f:
         f.write(tabulate(table,headers = 'firstrow'))
 
     # Display the figure
@@ -735,7 +980,7 @@ def display_predicted_vs_true_cluster(pathimage,B_testset,prediction_B,vminB=-8.
     plt.subplots_adjust(top = 0.88,wspace = 0.4, hspace = 0.2)
     
     if save:
-        fig.savefig(pathimage+save+'cluster_true_vs_predicted.png', bbox_inches  =  "tight")
+        fig.savefig(os.path.join(pathimage,save+'cluster_true_vs_predicted.png'), bbox_inches  =  "tight", dpi=300)
 
         print('--> Figure pixel-by-pixel predicted cluster vs. true cluster saved')
     return
@@ -809,7 +1054,7 @@ def display_predicted_vs_true_total_mass(pathimage,M_testset,prediction_M,vminM=
 
     # Saving stastics tables in a .txt file
     table = [['Average % error','Minimum % error','Maximum % error'],[meanerrory_all,minerrory_all,maxerrory_all]]
-    with open(pathimage+'predicted_vs_true_total_mass.txt', 'w') as f:
+    with open(os.path.join(pathimage,'predicted_vs_true_total_mass.txt'), 'w') as f:
         f.write(tabulate(table,headers = 'firstrow'))
 
     # Display the figure
@@ -834,13 +1079,13 @@ def display_predicted_vs_true_total_mass(pathimage,M_testset,prediction_M,vminM=
     ax2.set_xlim([-0.5,0.5])
     ax2.set_ylim([lim1,lim2])
     ax2.set_xlabel(r"$\mathrm{\mu}$")
-    ax2.set_ylabel(r'Predicted $log_{10}(M_{tot}/M_{\odot} \mathrm{kpc}^{2})$')
+    ax2.set_ylabel(r'Predicted $log_{10}(M_{tot}/M_{\odot}$')
 
     ax3.errorbar(xcenter,meanrx,stdrx,color='k') #horizontal graph
     ax3.plot([lim1,lim2],[0,0],'r')
     ax3.set_xlim([lim1,lim2])
     ax3.set_ylim([-0.5,0.5])
-    ax3.set_xlabel(r'True $log_{10}(M_{tot}/M_{\odot} \mathrm{kpc}^{2})$')
+    ax3.set_xlabel(r'True $log_{10}(M_{tot}/M_{\odot}$')
     ax3.set_ylabel(r"$\mathrm{\xi}$")
 
     plt.suptitle('Predicted vs true total mass')
@@ -848,7 +1093,7 @@ def display_predicted_vs_true_total_mass(pathimage,M_testset,prediction_M,vminM=
     plt.subplots_adjust(top = 0.88,wspace = 0.4, hspace = 0.2)
     
     if save:
-        fig.savefig(pathimage+save+'Total_mass_map_true_vs_predicted.png')
+        fig.savefig(os.path.join(pathimage,save+'Total_mass_map_true_vs_predicted.png'), dpi=300)
         print('--> Figure predicted total mass vs. true total mass saved')
     return
 
@@ -927,7 +1172,7 @@ def display_predicted_vs_true_total_cluster(pathimage,B_testset,prediction_B,vmi
 
     # Saving stastics tables in a .txt file
     table = [['Average % error','Minimum % error','Maximum % error'],[meanerrory_all,minerrory_all,maxerrory_all]]
-    with open(pathimage+'predicted_vs_true_total_cluster.txt', 'w') as f:
+    with open(os.path.join(pathimage,'predicted_vs_true_total_cluster.txt'), 'w') as f:
         f.write(tabulate(table,headers = 'firstrow'))
 
     # Display the figure
@@ -967,7 +1212,7 @@ def display_predicted_vs_true_total_cluster(pathimage,B_testset,prediction_B,vmi
     plt.subplots_adjust(top = 0.88,wspace = 0.4, hspace = 0.2)
     
     if save:
-        fig.savefig(pathimage+save+'Total_cluster_map_true_vs_predicted.png')
+        fig.savefig(os.path.join(pathimage,save+'Total_cluster_map_true_vs_predicted.png'), dpi=300)
         print('--> Figure predicted total cluster vs. true total cluster saved')
     return
 
@@ -982,7 +1227,7 @@ def display_predicted_vs_true_total_cluster(pathimage,B_testset,prediction_B,vmi
 
 
 
-def colorbar(mappable, label=None, width="3%", height="90%", loc='right', pad=0.05):
+def colorbar(mappable, label=None, width="3%", height="90%", loc='right', pad=0.05, fontsize = 10):
     """
     Create a colorbar that does NOT shrink the original axes.
 
@@ -1003,7 +1248,7 @@ def colorbar(mappable, label=None, width="3%", height="90%", loc='right', pad=0.
                      borderpad=pad)
     cbar = fig.colorbar(mappable, cax=cax)
     if label:
-        cbar.set_label(label, rotation=90)
+        cbar.set_label(label, rotation=90, fontsize = fontsize)
     return cbar
 
 

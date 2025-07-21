@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=CMD1.0.0
+#SBATCH --job-name=CMD1.0.2
 ##SBATCH --partition=publicgpu
 #SBATCH -p grantgpu -A g2024a281g
 #SBATCH -t 23:59:00
@@ -17,7 +17,7 @@
 source .pidoc/bin/activate
 
 #Tensorflow 2.18 is not compatible with cuda-12.3
-module load cuda/cuda-11.8
+#module load cuda/cuda-11.8
 
 export NCCL_DEBUG=INFO
 

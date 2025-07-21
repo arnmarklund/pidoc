@@ -9,7 +9,7 @@ filters       :
 
 batch_size    : 16
 chunk_size    : 
-smoothing     : 0
+smoothing     : 1
 #If not set, we use all available images
 n_train_set   : 
 n_val_set     : 

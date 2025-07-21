@@ -1,0 +1,75 @@
+Built with CUDA: True
+GPU available: [PhysicalDevice(name='/physical_device:GPU:0', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:1', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:2', device_type='GPU'), PhysicalDevice(name='/physical_device:GPU:3', device_type='GPU')]
+out_dir: data/outputs/CED/
+out_mod: CED1.0.1
+verbose: 1
+std_col: 1
+resume_version: null
+plot_predictions: 1
+model_version: best
+figure_path: data/outputs/
+model:
+  model: network_CED
+optim:
+  nstart: 0
+  epochs: 150
+  wnuc: 0
+  loss_fn:
+  - CombinedLoss
+  loss_weight: 0.75
+  dropout_rate: 0.1
+  lr: 0.001
+  metrics:
+  - coeff_determination
+  - mass_coeff_determination
+  - flux_coeff_determination
+  - mass_loss
+  - flux_loss
+  es_patience: 100000
+  es_delta: 0.01
+  monitor: val_coeff_determination
+dset:
+  data_dir: /home2020/home/observatoire/marklund/pidoc/NewDataset/
+  version: CED
+  filters:
+  - F475W
+  - F814W
+  batch_size: 16
+  chunk_size: null
+  smoothing: 1
+  n_train_set: null
+  n_val_set: null
+  subresolution: 300
+  cmdresolution: null
+
+(298, 300, 300)
+(298, 300, 300)
+-16.02275993741165 -7.496757216277406 -5.022429013634254
+0.8233190444813907 2.6926236390488603 10.014926111980024
+flux and cols
+-7.2464597491182365 -0.8252853190317281 1.0382014174984775
+-1.8700612756215487 1.0483237285069424 12.48000682327826
+weight: 0.75
+Number of devices: 4
+
+****************************************************
+*******  compute predictions with pi-DOC  ********
+
+total number of maps used as input: 298
+- - - - - - - - - - - - - - - - - - - - - - - - - 
+                 start predictions                
+- - - - - - - - - - - - - - - - - - - - - - - - 
+
+[1m 1/10[0m [32m━━[0m[37m━━━━━━━━━━━━━━━━━━[0m [1m56s[0m 6s/step[1m 2/10[0m [32m━━━━[0m[37m━━━━━━━━━━━━━━━━[0m [1m0s[0m 73ms/step[1m 3/10[0m [32m━━━━━━[0m[37m━━━━━━━━━━━━━━[0m [1m0s[0m 72ms/step[1m 4/10[0m [32m━━━━━━━━[0m[37m━━━━━━━━━━━━[0m [1m0s[0m 72ms/step[1m 5/10[0m [32m━━━━━━━━━━[0m[37m━━━━━━━━━━[0m [1m0s[0m 72ms/step[1m 6/10[0m [32m━━━━━━━━━━━━[0m[37m━━━━━━━━[0m [1m0s[0m 72ms/step[1m 7/10[0m [32m━━━━━━━━━━━━━━[0m[37m━━━━━━[0m [1m0s[0m 72ms/step[1m 8/10[0m [32m━━━━━━━━━━━━━━━━[0m[37m━━━━[0m [1m0s[0m 72ms/step[1m 9/10[0m [32m━━━━━━━━━━━━━━━━━━[0m[37m━━[0m [1m0s[0m 71ms/step[1m10/10[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m0s[0m 655ms/step[1m10/10[0m [32m━━━━━━━━━━━━━━━━━━━━[0m[37m[0m [1m12s[0m 673ms/step
+Prediction computation time per map : 0.044 s
+
+***********  end pi-DOC predictions  ***************
+****************************************************
+
+Mass and Flux
+-4.0782065 -1.0130866 0.9824482
+-8.700288 -4.211418 1.0173969
+(298, 300, 300, 2)
+Mass and Flux 2
+-36.10662 -13.568227 1.1053348
+-17.953144 -11.992844 -5.050053

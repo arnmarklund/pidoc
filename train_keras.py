@@ -57,7 +57,7 @@ class NvidiaSMICallback(keras.callbacks.Callback):
 
 
 
-@hydra.main(config_path="conf", config_name="CNN", version_base=None)
+@hydra.main(config_path="conf", config_name="CED", version_base=None)
 def train(cfg: DictConfig):
     """ In the cfg tree, the following should be specified
     

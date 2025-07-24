@@ -504,7 +504,7 @@ class DataGeneratorWrapper():
             clean_lums_std  = (clean_lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
 
         #Standardise
-        mass_std        = (mass - self.mass_stds[0]) / self.mass_stds[1]
+        mass_std            = (mass - self.mass_stds[0]) / self.mass_stds[1]
         if self.std_col:
             cols_std        = (cols - self.col_stds1[0]) / self.col_stds1[1] 
         else:

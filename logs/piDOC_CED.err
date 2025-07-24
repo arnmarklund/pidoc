@@ -1,32 +1,56 @@
-2025-07-21 18:47:44.483034: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
-2025-07-21 18:47:44.740699: E external/local_xla/xla/stream_executor/cuda/cuda_fft.cc:467] Unable to register cuFFT factory: Attempting to register factory for plugin cuFFT when one has already been registered
+2025-07-24 14:04:59.702904: E external/local_xla/xla/stream_executor/cuda/cuda_fft.cc:467] Unable to register cuFFT factory: Attempting to register factory for plugin cuFFT when one has already been registered
 WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
-E0000 00:00:1753116464.840830  143324 cuda_dnn.cc:8579] Unable to register cuDNN factory: Attempting to register factory for plugin cuDNN when one has already been registered
-E0000 00:00:1753116464.869429  143324 cuda_blas.cc:1407] Unable to register cuBLAS factory: Attempting to register factory for plugin cuBLAS when one has already been registered
-W0000 00:00:1753116465.086344  143324 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
-W0000 00:00:1753116465.086924  143324 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
-W0000 00:00:1753116465.087286  143324 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
-W0000 00:00:1753116465.087648  143324 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
-2025-07-21 18:47:45.112539: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
-To enable the following instructions: AVX2 AVX512F AVX512_VNNI FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
-I0000 00:00:1753116478.373017  143324 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:0 with 31141 MB memory:  -> device: 0, name: Tesla V100-PCIE-32GB, pci bus id: 0000:18:00.0, compute capability: 7.0
-I0000 00:00:1753116478.374408  143324 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:1 with 31141 MB memory:  -> device: 1, name: Tesla V100-PCIE-32GB, pci bus id: 0000:3b:00.0, compute capability: 7.0
-I0000 00:00:1753116478.375406  143324 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:2 with 31141 MB memory:  -> device: 2, name: Tesla V100-PCIE-32GB, pci bus id: 0000:86:00.0, compute capability: 7.0
-I0000 00:00:1753116478.376256  143324 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:3 with 31141 MB memory:  -> device: 3, name: Tesla V100-PCIE-32GB, pci bus id: 0000:af:00.0, compute capability: 7.0
-I0000 00:00:1753116489.296083  143446 cuda_dnn.cc:529] Loaded cuDNN version 90300
-I0000 00:00:1753116489.296081  143449 cuda_dnn.cc:529] Loaded cuDNN version 90300
-I0000 00:00:1753116489.296454  143443 cuda_dnn.cc:529] Loaded cuDNN version 90300
-I0000 00:00:1753116489.296788  143444 cuda_dnn.cc:529] Loaded cuDNN version 90300
-2025-07-21 18:48:11.219211: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
+E0000 00:00:1753358699.810541 1189657 cuda_dnn.cc:8579] Unable to register cuDNN factory: Attempting to register factory for plugin cuDNN when one has already been registered
+E0000 00:00:1753358699.839994 1189657 cuda_blas.cc:1407] Unable to register cuBLAS factory: Attempting to register factory for plugin cuBLAS when one has already been registered
+W0000 00:00:1753358700.072447 1189657 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
+W0000 00:00:1753358700.073018 1189657 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
+W0000 00:00:1753358700.073468 1189657 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
+W0000 00:00:1753358700.073845 1189657 computation_placer.cc:177] computation placer already registered. Please check linkage and avoid linking the same target more than once.
+2025-07-24 14:05:00.100428: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX512F FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+I0000 00:00:1753358708.448517 1189657 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:0 with 15520 MB memory:  -> device: 0, name: Tesla P100-PCIE-16GB, pci bus id: 0000:3b:00.0, compute capability: 6.0
+I0000 00:00:1753358708.449684 1189657 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:1 with 15520 MB memory:  -> device: 1, name: Tesla P100-PCIE-16GB, pci bus id: 0000:5e:00.0, compute capability: 6.0
+I0000 00:00:1753358708.450796 1189657 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:2 with 15520 MB memory:  -> device: 2, name: Tesla P100-PCIE-16GB, pci bus id: 0000:86:00.0, compute capability: 6.0
+I0000 00:00:1753358708.451741 1189657 gpu_device.cc:2019] Created device /job:localhost/replica:0/task:0/device:GPU:3 with 15520 MB memory:  -> device: 3, name: Tesla P100-PCIE-16GB, pci bus id: 0000:af:00.0, compute capability: 6.0
+I0000 00:00:1753359057.813559 1189765 cuda_dnn.cc:529] Loaded cuDNN version 90300
+I0000 00:00:1753359057.813558 1189767 cuda_dnn.cc:529] Loaded cuDNN version 90300
+I0000 00:00:1753359057.813892 1189772 cuda_dnn.cc:529] Loaded cuDNN version 90300
+I0000 00:00:1753359057.814339 1189773 cuda_dnn.cc:529] Loaded cuDNN version 90300
+2025-07-24 14:11:19.996114: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
 	 [[{{node MultiDeviceIteratorGetNextFromShard}}]]
-2025-07-21 18:48:11.219745: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
+2025-07-24 14:11:19.996690: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
 	 [[{{node MultiDeviceIteratorGetNextFromShard}}]]
-2025-07-21 18:48:11.220142: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
-	 [[{{node MultiDeviceIteratorGetNextFromShard}}]]
-2025-07-21 18:48:11.220556: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
+2025-07-24 14:11:19.997096: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
 	 [[{{node MultiDeviceIteratorGetNextFromShard}}]]
 	 [[RemoteCall]]
+2025-07-24 14:11:19.997539: I tensorflow/core/framework/local_rendezvous.cc:407] Local rendezvous is aborting with status: OUT_OF_RANGE: End of sequence
+	 [[{{node MultiDeviceIteratorGetNextFromShard}}]]
+	 [[RemoteCall]]
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/.pidoc/lib/python3.12/site-packages/numpy/core/fromnumeric.py:3504: RuntimeWarning: Mean of empty slice.
+  return _methods._mean(a, axis=axis, dtype=dtype,
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/.pidoc/lib/python3.12/site-packages/numpy/core/_methods.py:129: RuntimeWarning: invalid value encountered in divide
+  ret = ret.dtype.type(ret / rcount)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/.pidoc/lib/python3.12/site-packages/numpy/core/_methods.py:206: RuntimeWarning: Degrees of freedom <= 0 for slice
+  ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/.pidoc/lib/python3.12/site-packages/numpy/core/_methods.py:163: RuntimeWarning: invalid value encountered in divide
+  arrmean = um.true_divide(arrmean, div, out=arrmean,
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/.pidoc/lib/python3.12/site-packages/numpy/core/_methods.py:198: RuntimeWarning: invalid value encountered in divide
+  ret = ret.dtype.type(ret / rcount)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:804: RuntimeWarning: invalid value encountered in divide
+  percenterrorx[i] = np.sum(100*abserr)/len(tmp)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:815: RuntimeWarning: invalid value encountered in divide
+  percenterrory[i] = np.sum(100*abserr)/len(tmp)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:912: RuntimeWarning: invalid value encountered in divide
+  percenterrorx[i] = np.sum(100*abserr)/len(tmp)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:1031: RuntimeWarning: invalid value encountered in divide
+  percenterrorx[i] = np.sum(100*abserr)/len(tmp)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:1041: RuntimeWarning: invalid value encountered in divide
+  percenterrory[i] = np.sum(100*abserr)/len(tmp)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:1149: RuntimeWarning: invalid value encountered in divide
+  percenterrorx[i] = np.sum(100*abserr)/len(tmp)
+/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/analysis.py:1159: RuntimeWarning: invalid value encountered in divide
+  percenterrory[i] = np.sum(100*abserr)/len(tmp)
 
-real	0m39.753s
-user	0m31.369s
-sys	0m7.515s
+real	13m58.355s
+user	10m40.115s
+sys	2m24.011s

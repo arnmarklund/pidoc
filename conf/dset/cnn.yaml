@@ -10,7 +10,7 @@ filters       :                 #Should be in increasing order.
 
 batch_size    : 32
 chunk_size    :                 #If None/null set to be equal to batch_size
-smoothing     : 0
+smoothing     : 1
 
 #If not set, we use all available images
 n_train_set   : 

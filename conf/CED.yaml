@@ -10,7 +10,7 @@ defaults:
 
 # Optional global parameters
 out_dir : data/outputs/CED/
-out_mod : CED1.0.1
+out_mod : CED1.0.3
 verbose : 1      
 std_col : 1           # standardise colour, default = 1
 

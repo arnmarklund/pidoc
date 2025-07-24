@@ -397,8 +397,8 @@ def display_mosaic_prediction(
     
     for j in range(n):
         #plot the 4 selected luminosity maps
-        im1a = ax[0,j].imshow(L_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
-        im1b = ax2[0,j].imshow(L_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
+        im1a = ax[0,j].imshow(L_testset[start_maps[j]],extent = [-6,6,-6,6],cmap = 'bone',vmin = vminL,vmax = vmaxL)
+        im1b = ax2[0,j].imshow(L_testset[start_maps[j]],extent = [-6,6,-6,6],cmap = 'bone',vmin = vminL,vmax = vmaxL)
         ax[0,0].text(0,10,'Input flux',title_font, ha='center')
         ax2[0,0].text(0,10,'Input flux',title_font, ha='center')
         
@@ -407,7 +407,7 @@ def display_mosaic_prediction(
         ax2[0,j].text(-10,-11,'({})'.format(map_label[j]),map_label_font)
        
         #plot the 4 corresponding true mass maps + labels of their true distance and age values
-        im2a = ax[1,j].imshow(M_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM)
+        im2a = ax[1,j].imshow(M_testset[start_maps[j]],extent = [-6,6,-6,6],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM)
         t = ax[1,j].text(-11,-11,'D = {:.1f} kpc'.format(dis_testset[start_maps[j]]),distance_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
         t = ax[1,j].text(2,-11,'A = {:.1f} Gyr'.format(age_testset[start_maps[j]]),age_font)
@@ -419,7 +419,7 @@ def display_mosaic_prediction(
         
         
         print('B:', np.min(B_testset[start_maps[j]]), np.mean(B_testset[start_maps[j]]), np.max(B_testset[start_maps[j]]))
-        im2b = ax2[1,j].imshow(B_testset[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
+        im2b = ax2[1,j].imshow(B_testset[start_maps[j]],extent = [-6,6,-6,6],cmap = 'bone',vmin = vminL,vmax = vmaxL)
         t = ax2[1,j].text(-11,-11,'D = {:.1f} kpc'.format(dis_testset[start_maps[j]]),distance_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
         t = ax2[1,j].text(2,-11,'A = {:.1f} Gyr'.format(age_testset[start_maps[j]]),age_font)
@@ -432,7 +432,7 @@ def display_mosaic_prediction(
         
        
         #plot the 4 corresponding predicted mass maps from pi-DOC + labels with their predicted distance and age values
-        im3a = ax[2,j].imshow(prediction_M[start_maps[j]],extent = [-12,12,-12,12],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM)
+        im3a = ax[2,j].imshow(prediction_M[start_maps[j]],extent = [-6,6,-6,6],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM)
         ax[2,0].text(0,10,'Predicted mass',title_font, ha='center')
         
         ax[2,j].set_xlabel('x (arcsec)', fontdict = label_font)
@@ -443,10 +443,8 @@ def display_mosaic_prediction(
         t = ax[2,j].text(-11,-8,rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,prediction_M[start_maps[j]]).sum()):.1f}', mass_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
         
-
-
-        ax[2,0].set_xticks([-10,0,10])
-        ax[2,0].set_xticklabels([-10,0,10])
+        ax[2,0].set_xticks([-5,0,5])
+        ax[2,0].set_xticklabels([-5,0,5])
         if(j>0):
             ax[0,j].tick_params(axis = 'y',which = 'both',left = False)
             ax[1,j].tick_params(axis = 'y',which = 'both',left = False)
@@ -454,7 +452,7 @@ def display_mosaic_prediction(
             ax[2,j].set_xticks([-10,0,10])
             ax[2,j].set_xticklabels([-10,0,10])
 
-        im3b = ax2[2,j].imshow(prediction_B[start_maps[j]],extent = [-12,12,-12,12],cmap = 'bone',vmin = vminL,vmax = vmaxL)
+        im3b = ax2[2,j].imshow(prediction_B[start_maps[j]],extent = [-6,6,-6,6],cmap = 'bone',vmin = vminL,vmax = vmaxL)
         ax2[2,0].text(0,10,'Predicted Cluster',title_font, ha='center')
         
         ax2[2,j].set_xlabel('x (arcsec)', fontdict = label_font)

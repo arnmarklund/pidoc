@@ -13,5 +13,5 @@
 
 source .pidoc/bin/activate
 
-#time python build_predictions.py 
-time python real_predictions.py 
+time python build_predictions.py 
+#time python real_predictions.py 

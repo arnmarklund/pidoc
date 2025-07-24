@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=CMD1.0.2
+#SBATCH --job-name=CMD1.0.1
 ##SBATCH --partition=publicgpu
 #SBATCH -p grantgpu -A g2024a281g
 #SBATCH -t 23:59:00

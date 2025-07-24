@@ -6,7 +6,7 @@ epochs        : 150
 wnuc          : 0
 loss_fn       :
   - CombinedLoss
-loss_weight   : 0.75
+loss_weight   : 1.0
 dropout_rate  : 0.1
 lr            : 0.001
 metrics:
@@ -19,4 +19,4 @@ metrics:
 # Early stopping
 es_patience: 100000  # equivalent to no early stopping (for now)
 es_delta: 0.01
-monitor : val_coeff_determination
+monitor : val_mass_coeff_determination

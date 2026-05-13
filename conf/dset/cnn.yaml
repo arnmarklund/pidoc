@@ -10,11 +10,12 @@ filters       :                 #Should be in increasing order.
 
 batch_size    : 32
 chunk_size    :                 #If None/null set to be equal to batch_size
-smoothing     : 1
+smoothing     : 0
 
 #If not set, we use all available images
 n_train_set   : 
 n_val_set     : 
+n_test_set    :
 
 subresolution : 300
 cmdresolution : 64              #128 and 256 are also possible

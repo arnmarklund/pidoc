@@ -1,24 +1,29 @@
 # configs/CED.yaml
-
 defaults:
   - _self_
   - model : ced       # loads configs/model/ced.yaml by default
   - optim : ced       # loads configs/optim/ced.yaml by default
-  - dset  : ced       # loads configs/dset/ced.yaml by default
+  - dset  : ced       # loads configs/dset/ced.yaml by default    
+  - ftune : ced       # loads configs/ood/ced.yaml by default
+  - ood   : ced       # loads configs/ood/ced.yaml by default
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled
 
 # Optional global parameters
 out_dir : data/outputs/CED/
-out_mod : CED1.0.3
+out_mod : pidoc2_full  #mini2 has 2 filters, sauf trois, 2b is smoothed | slim_b uses smoothing 4 and _slim dataset w OmeCen
 verbose : 1      
-std_col : 1           # standardise colour, default = 1
+std_col : 1           # standardise colour, default = 1. If = -1, colour maps are disabled as inputs | no impact in pidoc3
 
-
-# Training related
-resume_version: 
+# Training related - if empty we start from scratch
+resume_version : 
 
 # Prediction related
 plot_predictions  : 1
+save_predictions  : 1
+make_list         : 1
 model_version     : best
-figure_path       : data/outputs/
+predict_path      : data/predictions/
+
+# TODO: Make cos2p_a and sin2p_a normalised to a unit vector
+# TODO: Make no background images have the magnitude limit of that background!

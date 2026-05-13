@@ -1,0 +1,6 @@
+    
+pca_dims : 128
+feature_layer : 'concatenate_26' #concatenate_11 deepest?? layer in pidoc2 | concatenate_13 in pidoc2_slim | concatenate_15 in pidoc2_slimA_4phast, concatenate16 in slimA | in normal, flatten_2 (it is flattened but it includes flux, cols, and cmds), also testing concatenate_25 | concatenate_26 for pidoc2_full
+percentile : 90
+path : 'ood/'
+batch_size    : 64

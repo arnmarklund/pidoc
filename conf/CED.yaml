@@ -3,8 +3,7 @@ defaults:
   - _self_
   - model : ced       # loads configs/model/ced.yaml by default
   - optim : ced       # loads configs/optim/ced.yaml by default
-  - dset  : ced       # loads configs/dset/ced.yaml by default    
-  - ftune : ced       # loads configs/ood/ced.yaml by default
+  - dset  : ced       # loads configs/dset/ced.yaml by default      
   - ood   : ced       # loads configs/ood/ced.yaml by default
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled

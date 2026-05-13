@@ -1,4 +1,4 @@
-# π-DOC: a deep leaning framework to predict the mass, distance, and age of globular clusters
+# π-DOC: Predicting Images for the Dynamics Of globular Clusters
 
 This repository implements the procedure for training the neural networks models described in [this paper](https://arxiv.org/abs/2103.05649).
 
@@ -8,8 +8,8 @@ This repository implements the procedure for training the neural networks models
 Clone this repo, create and activate a virtual environment (tested with Python 3.9-3.12), and install the required packages:
 
 ```
-python -m venv .venv
-source .venv/bin/activate
+python -m venv .pidoc
+source .pidoc/bin/activate
 pip install -r requirements.txt
 ```
 
@@ -18,20 +18,25 @@ Then, get the data (e.g., from [here](https://github.com/paolobianchini87/piDOC/
 ### Train
 
 The main function:
-- `train_keras.py`: multi-GPU, includes several callbacks (such as saving the best model and applying early stopping), records the training history as a compact .csv file. 
+- `train_pidoc.py`: multi-GPU, includes several callbacks (such as saving the best model and applying early stopping), records the training history as a compact .csv file. 
 
 To train the model, simply run:
 
 ```
-python train_keras.py
+python train_pidoc.py
 ```
 
-You can choose a configuration file (as a .yaml file in the `conf/` folder) among `"ced"` or `"cnn"`. You can either change a parameter value in the file, or build a new config file, as you please.
+Or check the default provided slurm scripts in `jobs/`
+
+You can choose a configuration file (as a .yaml file in the `conf/` folder), such as `"ced"`. You can either change a parameter value in the file, or build a new config file, as you please.
 
 
 ### Evaluation and analysis
 
-The `vizualization.ipynb` notebook allows to easily plot some data and the training history.
+We also provide some helper functions in `helpers/` which can be used for the analysis. To analyse synthetic data see `predict.py`, and for real data see `predict_real.py`!
+
+
+The `vizualization.ipynb` notebook (coming soon!) allows to easily plot some data and the training history.
 
 Further analysis of the results is coming soon, but some is probably already available on [this repository](https://github.com/paolobianchini87/piDOC).
 

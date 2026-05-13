@@ -1,766 +1,503 @@
-import os
-os.environ["KERAS_BACKEND"] = "tensorflow"
-import gc
+#Keras data generator
 
 import numpy as np
-
-import tensorflow as tf
-from keras.utils import Sequence
 from scipy.ndimage import gaussian_filter
+from keras.utils import Sequence
+from pandas import read_csv, DataFrame
 
-from .utils import noise_the_GC, load_data_chunk, hist2d_it, load_complementary_data, Lsun2ergs
+from .utils import *
+from .constants import *
 
 
-# Useful Constants
+class DataGenerator(Sequence):
 
-vega = {'F336W': 3.30879e-9,
-        'F475W': 5.26539e-9,
-        'F814W': 1.13481e-9}
-
-mags = {'F336W' : 5.49,
-        'F475W' : 5.19,
-        'F814W' : 4.12}
-
-inds = {'F336W' : 0,
-        'F475W' : 1,
-        'F814W' : 2,
-        'MASS'  : 3}
-
-#For the final real GC images, remember to transform into Lsun/kpc2!
-
-class DataGeneratorWrapper():
-
-    def __init__(self,
-                 path,
-                 indices,
-                 batch_size,
-                 filters,
-                 split,
-                 back,
-                 trans,
-                 phot,
-                 back_indices,
-                 subresolution,
-                 cmdresolution,
-                 version,
-                 smoothing,
-                 standardise,
-                 standardise_dage,
-                 std_col,
-                 ):
-        
-        self.random_threshold = 0       #For switching noised cluster images to clean or no clusters
+    def __init__(self, 
+                 path, 
+                 n_samples, 
+                 batch_size, 
+                 split, 
+                 filters, 
+                 subresolution      = 300, 
+                 cmdresolution      = 64,                  
+                 smoothing          = 0,
+                 smooth_all         = False,
+                 use_extinction     = True,
+                 xtra               = '2',
+                 cstd               = 1,
+                 mocca_force        = 0.0, #fraction of images per batch to be mocca
+                 **kwargs):
+        super().__init__(**kwargs)
 
         self.path           = path
-        self.indices        = indices
+        self.n_samples      = n_samples
         self.batch_size     = batch_size
-        self.filters        = [f.upper() for f in filters]
-        self.filter1        = self.filters[0]
-        self.filter2        = self.filters[1]
-        if len(self.filters) == 3:
-            self.filter3    = self.filters[2]
-        else:
-            self.filter3    = None
-
         self.split          = split
-        self.back           = back
-        self.trans          = trans
-        self.phot           = phot
-        self.back_indices   = back_indices
+        self.filters        = [f.upper() for f in filters]
         self.subresolution  = subresolution
         self.cmdresolution  = cmdresolution
-        self.version        = version.upper()
-        self.smoothing      = smoothing
-        self.std_col        = std_col
+        self.sigma          = smoothing #gaussian smoothing 
+        self.smooth_all     = smooth_all
 
-        self.lum_stds1      = standardise[inds[self.filter1]]
-        self.lum_stds2      = standardise[inds[self.filter2]]
+        self.use_extinction = use_extinction        
+        self.cstd           = cstd
+        self.mocca_force    = mocca_force
 
-        self.mag_stds1      = standardise[inds[self.filter1]+7]
-        self.mag_stds2      = standardise[inds[self.filter2]+7]
+        (
+            self.img_ids,       #images
+            self.back_ids,      #backgrounds
+            self.stds_maps,     #standardisation constants            
+            )               = load_xtra(self.path, self.split, xtra)
 
-        self.mass_stds      = standardise[3]
+        self.data_length    = len(self.img_ids)
 
-        if self.filter3 is not None:
-            self.lum_stds3  = standardise[inds[self.filter3]]
-            self.mag_stds3  = standardise[inds[self.filter3]+7]
+        #Two separate indices to allow individual shuffling
+        self.img_indices0   = np.arange(self.data_length) 
+        self.back_indices0  = np.arange(self.data_length)
 
-        if standardise_dage is not None:
-            self.age_stds   = standardise_dage[0]
-            self.dis_stds   = standardise_dage[1]
-
-
-        if self.cmdresolution is not None:
-            if self.cmdresolution == 64:
-                move_index  = 0
-            elif self.cmdresolution == 128:
-                move_index  = 3
-            elif self.cmdresolution == 256:
-                move_index  = 6
-            else:
-                raise ValueError('CMD resolution needs to be either 64, 128 or 256 but is:', self.cmdresolution)
-
-            if self.filter3 is not None:
-                #F336W - F475W
-                self.col_stds1  = standardise[4]
-                self.CMD_stds1  = standardise[10+move_index] 
-                self.CMDbins1   = (-1.5, 2.0, 19.0, 28.0)    
-
-                #F336W - F814W
-                self.col_stds2  = standardise[5]
-                self.CMD_stds2  = standardise[11+move_index] 
-                self.CMDbins2   = (0.0, 4.0, 18.0, 25.0)    
-                
-                #F475W - F814W
-                self.col_stds3  = standardise[6]
-                self.CMD_stds3  = standardise[12+move_index]
-                self.CMDbins3   = (0.0, 4.0, 19.0, 28.0)    
-
-            else:
-                if 'F336W' not in self.filters:
-                    self.col_stds1  = standardise[6]                
-                    self.CMD_stds1  = standardise[12+move_index]
-                    self.CMDbins1   = (0.0, 4.0, 19.0, 28.0)  
-
-                elif 'F475W' not in self.filters:
-                    self.col_stds1  = standardise[5]
-                    self.CMD_stds1  = standardise[11+move_index] 
-                    self.CMDbins1   = (0.0, 4.0, 18.0, 25.0)    
-
-                elif 'F814W' not in self.filters:
-                    self.col_stds1  = standardise[4]                    
-                    self.CMD_stds1  = standardise[10+move_index] 
-                    self.CMDbins1   = (-1.5, 2.0, 19.0, 28.0)    
-                
-                else:
-                    raise ValueError('Somethings real fishy')
-
+        # validate mocca_force and build list of mocca image indices (those not starting with 'SIM_')
+        if self.mocca_force:
+            assert 0.0 <= float(self.mocca_force) < 1.0, "mocca_force must be in [0.0, 1.0)"
+            mocca_samples   = ['SIM_' not in iid for iid in self.img_ids]
+            self.mocca_ids  = self.img_indices0[mocca_samples]
+            if len(self.mocca_ids) == 0:
+                # no mocca images available -> disable the feature gracefully
+                import warnings
+                warnings.warn('mocca_force set but no MOCCA-like images found in img_ids; feature disabled')
+                self.mocca_force = 0.0
         else:
+            self.force_length = None
 
-            if 'F336W' not in self.filters:
-                self.col_stds1  = standardise[6]     
-                if self.cmdresolution is not None:           
-                    self.CMD_stds1  = standardise[12+move_index]
-                    self.CMDbins1   = (0.0, 4.0, 19.0, 28.0)  
+        self.extract_standardisation()  #standardisation variables end in _stds, standardised data in _std
+        self.on_epoch_end()
+       
+    def __len__(self):
+        return int(np.ceil(len(self.img_indices) / self.batch_size))
 
-            elif 'F475W' not in self.filters:
-                self.col_stds1  = standardise[5]
-                if self.cmdresolution is not None:    
-                    self.CMD_stds1  = standardise[11+move_index] 
-                    self.CMDbins1   = (0.0, 4.0, 18.0, 25.0)    
+    def extract_batches(self): #Not needed for keras. Used to test the generator
+        for i in range(self.__len__()):
+            X, y = self.__getitem__(i)
+            yield X[i], y[i]
 
-            elif 'F814W' not in self.filters:
-                self.col_stds1  = standardise[4]                    
-                if self.cmdresolution is not None:    
-                    self.CMD_stds1  = standardise[10+move_index] 
-                    self.CMDbins1   = (-1.5, 2.0, 19.0, 28.0)    
-            
+    def get_full_dataset(self):
+        X_batches = []
+        y_batches = []
+        for i in range(self.__len__()):
+            X, y = self.__getitem__(i)
+
+            if isinstance(X, (tuple, list)):            
+                X = np.concatenate(
+                    [XX if XX.shape[-1] == 1 else XX[..., None] for XX in X],
+                    axis=-1
+                )
+
+            X_batches.append(X)
+            y_batches.append(y)
+
+        X_full = np.concatenate(X_batches, axis=0)
+        y_full = np.concatenate(y_batches, axis=0)
+        return X_full, y_full
+
+    def on_epoch_end(self): 
+
+        if self.split != 'test': #TODO: change such that this only applies to train??
+
+            if self.n_samples is not None:                        
+                self.img_indices = np.random.choice(
+                    self.img_indices0, 
+                    min(self.n_samples, self.data_length),
+                    replace = False)
+                self.back_indices = np.random.choice(
+                    self.back_indices0, 
+                    min(self.n_samples, self.data_length),
+                    replace = False)    
             else:
-                raise ValueError('Somethings real fishy')
+                p1 = np.random.permutation(len(self.img_indices0))
+                p2 = np.random.permutation(len(self.img_indices0))
+
+                self.img_indices    = self.img_indices0[p1]
+                self.back_indices   = self.back_indices0[p2]                                                      
+         
+        else:
+            if self.n_samples is not None:
+                self.img_indices = np.random.choice(
+                    self.img_indices0, 
+                    min(self.n_samples, self.data_length),
+                    replace = False)
+                self.back_indices = np.random.choice(
+                    self.back_indices0, 
+                    min(self.n_samples, self.data_length),
+                    replace = False)  
+            else:
+                self.img_indices    = self.img_indices0
+                self.back_indices   = self.back_indices0  
+                
+    def __getitem__(self, index):
+
+        self.extract_data(index) #--> maps, backgrounds, global values and photflam, photzpt, photbw, extinction
+
+        #Keep only the relevant filters
+        lums            = self.maps[..., [INDS[f] for f in self.filters]]
+        self.backs      = self.backs[...,[INDS[f] for f in self.filters]]
+        if self.smooth_all:
+            lums        = gaussian_filter(lums, sigma = (0,self.sigma,self.sigma,0))        
+            self.backs  = gaussian_filter(self.backs, sigma = (0,self.sigma,self.sigma,0))        
+        
+        self.photf      = self.photf[:,[INDS[f] for f in self.filters]]
+        self.photzpt    = self.photzpt[:,[INDS[f] for f in self.filters]]
+        self.photbw     = self.photbw[:,[INDS[f] for f in self.filters]]
+        self.extinction = self.extinction[:,[INDS[f] for f in self.filters]]
+        
+        #mass
+        self.mass   = self.maps[..., 3:4]
+        #print('Smoothing mass maps with:', (0,self.sigma,self.sigma,0))
+        self.mass   = np.log10(gaussian_filter(self.mass, sigma = (0,self.sigma,self.sigma,0)))   #Smooth the mass maps
+        np.nan_to_num(self.mass, False, nan = -6, posinf= -6, neginf=-6)
+
+        #regression component values
+        self.age    = self.info[:,0]    #age
+        self.dis    = self.info[:,1]    #distance
+        self.ell    = self.info[:,2]    #ellipticity
+        self.p_a    = self.info[:,3]    #position angle
+
+        # Avoid periodic boundary issues
+        self.p_a_cos2 = np.cos(2*self.p_a)
+        self.p_a_sin2 = np.sin(2*self.p_a)
+                            
+        self.clean_mags = lums.copy()
+        for i,f in enumerate(self.filters):
+            self.clean_mags[...,i] = np.nan_to_num(L2m(self.clean_mags[...,i], self.dis[:,None,None], f), nan = 40, posinf=40, neginf=40)
         
         if self.split != 'test':
-            self._set_epoch_indices()
+            add_backgrounds = np.random.rand(self.batch_size) > 0.10 #10% of images without backgrounds
         else:
-            self.shuffled = self.indices
+            add_backgrounds = np.random.rand(self.batch_size) > 0.00
 
+        #Correct backgrounds for Milky Way extinction
+        if self.use_extinction:
 
-    def __iter__(self):
-        nbatches = range(0, int(np.ceil(len(self.shuffled) / self.batch_size)))
-        for i in nbatches:
-            batch_idxs = self.shuffled[i*self.batch_size:(i+1)*self.batch_size]
-            X, y = self._load_batch(batch_idxs)
-            yield X, y
-
-    def _set_epoch_indices(self):
-        self.shuffled = np.random.permutation(self.indices)
-        #TODO: shuffle back_indices as well? 
-        # Do we need to correct photflam values as well in that case?
-        
-
-    def get_full_data(self):
-        batches = list(self)
-        x_batches, y_batches = zip(*batches)
-
-
-        if 'CNN' in self.version:            
-            if self.cmdresolution is not None:
-                if self.filter3 is not None:
-
-                    if any([cmd in self.version for cmd in ['CMD12', 'CMD13', 'CMD23']]):
-                        x1_batches, x2_batches = zip(*x_batches)
-
-                        x1_set  = np.concatenate(x1_batches, axis=0)
-                        x2_set  = np.concatenate(x2_batches, axis=0)                        
-                        x_set   = x1_set, x2_set
-
-                    else:
-                        x1_batches, x2_batches, x3_batches = zip(*x_batches)
-
-                        x1_set  = np.concatenate(x1_batches, axis=0)
-                        x2_set  = np.concatenate(x2_batches, axis=0)
-                        x3_set  = np.concatenate(x3_batches, axis=0)
-                        x_set   = x1_set, x2_set, x3_set
+            backmag = cps2mags(self.backs, self.photf, self.photzpt)
+            
+            if len(self.age) > 1:
+                backmag -= self.extinction[-1,None,None,-1]
             else:
-                x1_batches, x2_batches = zip(*x_batches)
+                backmag -= self.extinction
+            
+            self.backs = mags2cps(backmag, self.photf, self.photzpt)
+            del backmag
 
-                x1_set  = np.concatenate(x1_batches, axis=0)
-                x2_set  = np.concatenate(x2_batches, axis=0)                        
-                x_set   = x1_set, x2_set
-    
-        elif 'CED' in self.version:
-            if self.cmdresolution is not None:
-                if self.filter3 is not None:
-                    if any([cmd in self.version for cmd in ['CMD12', 'CMD13', 'CMD23']]):
-                        raise NotImplementedError()
-                    else:
-                        raise NotImplementedError()
-                else:
-                    x1_batches, x2_batches, x3_batches = zip(*x_batches)
-                    x1_set  = np.concatenate(x1_batches, axis=0)
-                    x2_set  = np.concatenate(x2_batches, axis=0)
-                    x3_set  = np.concatenate(x2_batches, axis=0)
-                    x_set   = x1_set, x2_set, x3_set
-            else:
-                x1_batches, x2_batches = zip(*x_batches)
-                x1_set  = np.concatenate(x1_batches, axis=0)
-                x2_set  = np.concatenate(x2_batches, axis=0)
-                x_set   = x1_set, x2_set
-
-        y_set = np.concatenate(y_batches, axis=0)
-        return x_set, y_set
-
-    def _load_batch(self, batch_idxs): 
-        #Possible to define different batch loading functions here 
-        #remember to also update get_output_signature at the bottom of this file
-        if 'CNN' in self.version:
-            if self.filter3 is not None:
-                return self._load_batch_CMDs(batch_idxs)
-            else:
-                return self._load_batch_CMD(batch_idxs)
-        elif 'CED' in self.version:
-            if self.filter3 is not None:
-                raise NotImplementedError('Come back later')
-            else:
-                return self._load_batch_CED(batch_idxs)
-                
-
-    def _load_batch_CMD(self, batch_idxs): #Single CMD
-
-        lums, dage = load_data_chunk(
-            batch_idxs,
-            self.path,
-            self.split,
-            len(self.indices),
+        self.mags = add_noise(
+            lums,
+            self.dis,
+            self.backs, 
+            self.photf,             
             self.filters,
-            self.subresolution,
-            self.version
-            )
+            mask        = add_backgrounds.astype(bool),
+            photzpt     = self.photzpt)
 
-        background  = self.back[self.back_indices[batch_idxs]]
-        PHOTFLAMS   = self.phot[batch_idxs]
-
-        no_cluster      = np.array([False]*len(lums))
-        clean_cluster   = np.array([False]*len(lums))
-
-        lums, lums_cps = noise_the_GC((no_cluster, clean_cluster), 
-                                      np.power(10,lums), 
-                                      background,
-                                      self.trans, 
-                                      PHOTFLAMS, 
-                                      filters = self.filters)
+        np.nan_to_num(self.mags, False, nan = 40, posinf=40, neginf=40) #nans or infs do not 
         
-        del lums
+        self.cols, self.CMDs = get_colours(self.mags, self.filters, self.cmdresolution)
         
-        lums_cps    = np.where(lums_cps <= 0, 
-                               np.min(lums_cps[lums_cps > 0]), 
-                               lums_cps) 
-
-        if self.smoothing:
-            for i in range(len(self.filters)):
-                lums_cps[...,i] = np.log10(gaussian_filter(np.power(10,lums_cps[...,i]), (0,4,4)))
-
-
-        mag1 = mags[self.filter1]-2.5*np.log10(lums_cps[...,0]/vega[self.filter1])
-        mag2 = mags[self.filter2]-2.5*np.log10(lums_cps[...,1]/vega[self.filter2])
-        cols =  mag1 - mag2
-        del lums_cps
-        
-        
-        CMDs            = hist2d_it(cols, mag2, self.CMDbins1, self.cmdresolution) #F336W - F475W
-        CMD_std         = CMDs.copy()
-        
-        CMD_std[...,0]  = (CMDs[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1]     #Counts        
-        if self.std_col:
-            CMD_std[...,1]  = (CMDs[...,1] - self.col_stds1[0]) / self.col_stds1[1]     #Colours
-        else:
-            CMD_std[...,1] = CMDs[...,1].copy()
-        CMD_std[...,2]  = (CMDs[...,2] - self.mag_stds2[0]) / self.mag_stds2[1]     #Magnitudes
-        
-        dage_std        = dage.copy()
-        dage_std[:,0]   = (dage[:,0] - self.age_stds[0]) / self.age_stds[1]         #age
-        dage_std[:,1]   = (dage[:,1] - self.dis_stds[0]) / self.dis_stds[1]         #distance
-
-        del dage
-        gc.collect()
-
-        return CMD_std.astype(np.float32), dage_std.astype(np.float32)
-
-
-    def _load_batch_CMDs(self, batch_idxs): #Multiple CMDs
-        lums, dage = load_data_chunk(
-            batch_idxs,
-            self.path,
-            self.split,
-            len(self.indices),
-            self.filters,
-            self.subresolution,
-            self.version
-            )
-
-        background  = self.back[self.back_indices[batch_idxs]]
-        PHOTFLAMS   = self.phot[batch_idxs]
-
-        no_cluster      = np.array([False]*len(lums))
-        clean_cluster   = np.array([False]*len(lums))
-
-        lums, lums_cps = noise_the_GC((no_cluster, clean_cluster), 
-                                      np.power(10,lums), 
-                                      background,
-                                      self.trans, 
-                                      PHOTFLAMS, 
-                                      filters = self.filters)
-        
-        del lums
-        
-        lums_cps    = np.where(lums_cps <= 0, 
-                               np.min(lums_cps[lums_cps > 0]), 
-                               lums_cps) 
-
-        if self.smoothing:
-            for i in range(len(self.filters)):
-                lums_cps[...,i] = np.log10(gaussian_filter(np.power(10,lums_cps[...,i]), (0,4,4)))
-                
-
-        magF336W = mags[self.filter1]-2.5*np.log10(lums_cps[...,0]/vega[self.filter1])
-        magF475W = mags[self.filter2]-2.5*np.log10(lums_cps[...,1]/vega[self.filter2])
-        magF814W = mags[self.filter3]-2.5*np.log10(lums_cps[...,2]/vega[self.filter3])
-        cols1    = magF336W - magF475W
-        cols2    = magF336W - magF814W
-        cols3    = magF475W - magF814W
-        del lums_cps
-
-        CMDs1 = hist2d_it(cols1, magF475W, self.CMDbins1, self.cmdresolution) #F336W - F475W
-        CMDs2 = hist2d_it(cols2, magF814W, self.CMDbins2, self.cmdresolution) #F336W - F814W
-        CMDs3 = hist2d_it(cols3, magF814W, self.CMDbins3, self.cmdresolution) #F475W - F814W
-
-        CMDs1_std = CMDs1.copy()
-        CMDs2_std = CMDs2.copy()
-        CMDs3_std = CMDs3.copy()
-
-        #F336W - F475W
-        CMDs1_std[...,0]    = (CMDs1[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1] #Counts
-        if self.std_col:
-            CMDs1_std[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
-        else:
-            CMDs1_std[...,1]    = CMDs1[...,1].copy()
-        CMDs1_std[...,2]    = (CMDs1[...,2] - self.mag_stds2[0]) / self.mag_stds2[1] #Magnitudes
-        
-        #F336W - F814W
-        CMDs2_std[...,0]    = (CMDs2[...,0] - self.CMD_stds2[0]) / self.CMD_stds2[1] #Counts
-        if self.std_col:
-            CMDs2_std[...,1]    = (CMDs2[...,1] - self.col_stds2[0]) / self.col_stds2[1] #Colours
-        else:
-            CMDs2_std[...,1]    = CMDs2[...,1].copy()
-        CMDs2_std[...,2]    = (CMDs2[...,2] - self.mag_stds3[0]) / self.mag_stds3[1] #Magnitudes
-        
-        #F475W - F814W
-        CMDs3_std[...,0]    = (CMDs3[...,0] - self.CMD_stds3[0]) / self.CMD_stds3[1] #Counts
-        if self.std_col:
-            CMDs3_std[...,1]    = (CMDs3[...,1] - self.col_stds3[0]) / self.col_stds3[1] #Colours
-        else:
-            CMDs3_std[...,1]    = CMDs3[...,1].copy()
-        CMDs3_std[...,2]    = (CMDs3[...,2] - self.mag_stds3[0]) / self.mag_stds3[1] #Magnitudes
-        
-        dage_std        = dage.copy()
-        
-        dage_std[:,0]   = (dage[:,0] - self.age_stds[0]) / self.age_stds[1] #age
-        dage_std[:,1]   = (dage[:,1] - self.dis_stds[0]) / self.dis_stds[1] #distance
-        del CMDs1, CMDs2, CMDs3, dage
-        gc.collect()
-
-        if 'CMD12' in self.version:
-            x_set = (CMDs1_std.astype(np.float32), 
-                     CMDs2_std.astype(np.float32)) #F336W-F475W
-        elif 'CMD13' in self.version:
-            x_set = (CMDs1_std.astype(np.float32), 
-                     CMDs3_std.astype(np.float32)) #F336W-F814W
-        elif 'CMD23' in self.version:
-            x_set = (CMDs1_std.astype(np.float32), 
-                     CMDs3_std.astype(np.float32)) #F475W-F814W
-        else:
-            x_set = (CMDs1_std.astype(np.float32), #F336W-F475W
-                     CMDs2_std.astype(np.float32), #F336W-F814W
-                     CMDs3_std.astype(np.float32)) #F475W-F814W
-
-        return x_set, dage_std.astype(np.float32)        
-
-
-    def _load_batch_CED(self, batch_idxs):
-
-        lums, mass = load_data_chunk(
-                    batch_idxs,
-                    self.path,
-                    self.split,
-                    len(self.indices),
-                    self.filters,
-                    self.subresolution,
-                    self.version
-                    )
-
-        background  = self.back[self.back_indices[batch_idxs]]
-        PHOTFLAMS   = self.phot[batch_idxs]
-
-        clean_lums = lums.copy() #log10(Lsun / kpc2)
-        
-        if self.split != 'test':
-            random_sample   = np.random.rand(len(lums)) #random float between 0, 1. 
-            no_cluster      = random_sample < self.random_threshold        #Backgrounds only
-            clean_cluster   = random_sample > 1. - self.random_threshold   #Clean clusters nonly        
-        else:
-            no_cluster      = np.array([False]*len(lums))
-            clean_cluster   = np.array([False]*len(lums))
-
-        lums, lums_cps = noise_the_GC((no_cluster, clean_cluster), 
-                                      np.power(10,lums), 
-                                      background,
-                                      self.trans, 
-                                      PHOTFLAMS, 
-                                      filters = self.filters)
-        
-        lums = np.log10(lums) #re-log it
-        lums = np.nan_to_num(lums, nan=-15.0, posinf=15.0, neginf=-15.0)
-        lums_cps    = np.where(lums_cps <= 0, 
-                               np.min(lums_cps[lums_cps > 0]), 
-                               lums_cps) 
-        
-        if self.smoothing:
-            for i in range(len(self.filters)):
-                lums[...,i]         = np.log10(gaussian_filter(np.power(10,lums[...,i]), (0,4,4)))
-                lums_cps[...,i]     = gaussian_filter(lums_cps[...,i], (0,4,4))
-                clean_lums[...,i]   = np.log10(gaussian_filter(np.power(10,clean_lums[...,i]), (0,4,4)))
-            mass                    = np.log10(gaussian_filter(np.power(10,mass), (0,4,4)))
-        
-        if self.split != 'test':
-            rots = np.random.choice(4, mass.shape[0])
-            for j in rots:
-                for i in range(len(self.filters)):
-                    lums[j,...,i]       = np.rot90(lums[j,...,i], rots[j])
-                    lums_cps[j,...,i]   = np.rot90(lums_cps[j,...,i], rots[j])                        
-                    clean_lums[j,...,i] = np.rot90(clean_lums[j,...,i], rots[j])                        
-                mass[j]             = np.rot90(mass[j], rots[j])
-            
-        if self.random_threshold:
-            #Backgrounds only -> no mass, no cluster
-            mass[no_cluster]        = -6. #E.g. no mass 
-            clean_lums[no_cluster]  = -15.
-
-
-        #TODO: SO far no assumption of filters, I think we can make if statements below!
-
-        mag1 = mags[self.filter1]-2.5*np.log10(lums_cps[...,0]/vega[self.filter1])
-        mag2 = mags[self.filter2]-2.5*np.log10(lums_cps[...,1]/vega[self.filter2])
-        cols =  mag1 - mag2
-
-        if self.cmdresolution is not None:
-            CMDs1 = hist2d_it(cols, mag2, self.CMDbins1, self.cmdresolution) 
-
-            clean_cps = Lsun2ergs(np.power(10,clean_lums), self.filters)
-            clean_cps = np.where(clean_cps <= 0, np.min(clean_cps[clean_cps > 0]), clean_cps) 
-
-            #clean_mag1        = mags[self.filter1]-2.5*np.log10(clean_cps[...,0]/vega[self.filter1])
-            clean_mag2        = mags[self.filter2]-2.5*np.log10(clean_cps[...,1]/vega[self.filter2])
-            #clean_cols1       =  clean_mag1 - clean_mag2               
-            
-            #Standardise
-            CMDs1_std = CMDs1.copy()
-
-            CMDs1_std[...,0]    = (CMDs1[...,0] - self.CMD_stds1[0]) / self.CMD_stds1[1] #Counts
-            if self.std_col:
-                CMDs1_std[...,1]    = (CMDs1[...,1] - self.col_stds1[0]) / self.col_stds1[1] #Colours
+        self.standardise_data()
+                                    
+        if self.cmdresolution is not None:          
+            if self.cstd == -1:
+                X_set = (self.mags_std, *self.CMDs_std) #TODO: Try stacking the three CMDs (and remove the last two channels?)
             else:
-                CMDs1_std[...,1]    = CMDs1[...,1].copy()
-            CMDs1_std[...,2]    = (CMDs1[...,2] - self.mag_stds2[0]) / self.mag_stds2[1] #Magnitudes
-
-            
-            mag2_std        = (mag2 - self.mag_stds2[0]) / self.mag_stds2[1] 
-            clean_mag2_std  = (clean_mag2 - self.mag_stds2[0]) / self.mag_stds2[1] 
-            del mag2, clean_mag2
-
-
+                X_set = (self.mags_std, self.cols_std, *self.CMDs_std)
         else:
-
-            #Standardise
-            lums_std        = (lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
-            clean_lums_std  = (clean_lums[...,1] - self.lum_stds2[0]) / self.lum_stds2[1]
-
-        #Standardise
-        mass_std            = (mass - self.mass_stds[0]) / self.mass_stds[1]
-        if self.std_col:
-            cols_std        = (cols - self.col_stds1[0]) / self.col_stds1[1] 
-        else:
-            cols_std        = cols.copy()
+            if self.cstd == -1:
+                X_set = (self.mags_std)
+            else:
+                X_set = (self.mags_std, self.cols_std)
         
-        del lums, clean_lums, mass, cols #Free up space
-        gc.collect()
+        x_set = tuple(x.astype(np.float32) for x in X_set)
 
-        #Flux + Colour | OBS: needs to be a tuple for tf.TensorSpec
-        if self.cmdresolution is not None:
-            x_set = (mag2_std.astype(np.float32), cols_std.astype(np.float32), CMDs1_std.astype(np.float32)) 
-            y_set = np.concatenate([mass_std[...,np.newaxis].astype(np.float32),
-                                    clean_mag2_std[...,np.newaxis].astype(np.float32)], axis=-1)
-                    
-        else:
-            x_set = (lums_std.astype(np.float32), cols_std.astype(np.float32)) 
-            y_set = np.concatenate([mass_std[...,np.newaxis].astype(np.float32),
-                                    clean_lums_std[...,np.newaxis].astype(np.float32)], axis=-1)
+        if len(self.filters) != self.mags_std.shape[-1]:
+            raise ValueError(f'Mistmatch in number of filters {len(self.filters)} and inputs {self.mags_std.shape[-1]}')
 
-        for x in x_set:
-            if x.shape[0] < 1:
-                print('and y:', y_set[0].shape)
-                raise ValueError('Not Good for x')
+        y_set = {
+            'flux'  : self.clean_mags_std.astype(np.float32),
+            'mass'  : self.mass_std.astype(np.float32),
+            'age'   : self.age_std.astype(np.float32),
+            'dis'   : self.dis_std.astype(np.float32),
+            'ell'   : self.ell_std.astype(np.float32),
+            'p_a_cos2'   : self.p_a_cos2.astype(np.float32),
+            'p_a_sin2'   : self.p_a_sin2.astype(np.float32)
+            }
 
         return x_set, y_set
 
-
-def data_wrapper(inputs, wrapper = DataGeneratorWrapper):
-    gen = wrapper(*inputs)
-    gen._set_epoch_indices()
-    return iter(gen)  
-
-def get_inputs(cfg_dset, ngpus, split, std_col):
-
-    data_dir        = cfg_dset.data_dir
-    version         = cfg_dset.version
-    filters         = cfg_dset.filters
-    batch_size      = cfg_dset.batch_size
-    n_train_set     = cfg_dset.n_train_set
-    n_val_set       = cfg_dset.n_val_set
-    subresolution   = cfg_dset.subresolution
-    cmdresolution   = cfg_dset.cmdresolution
-    smoothing       = cfg_dset.smoothing
-
-    dataset_path = os.path.join(data_dir, 'dataset')
-    Ntrain, Nval, Ntest = np.loadtxt(os.path.join(dataset_path, 'data_lengths.txt')).astype(np.int64)
-    
-    if n_train_set is None:
-        n_train = Ntrain
-    else:
-        n_train = min(Ntrain, n_train_set)
-
-    if n_val_set is None:
-        n_val = Nval
-    else:
-        n_val = min(Nval, n_val_set)
-
-    batch_size_tot = ngpus * batch_size
-
-    print('batch_size_tot', batch_size_tot)
-
-    back, trans, track, (train_back_indices, val_back_indices, test_back_indices) = load_complementary_data(data_dir, filters, None)
+    def extract_data(self, index):
         
-    bins                    = track[:,1] #boundary indices between different bricks 
-    
-    train_interval_indices  = np.digitize(train_back_indices, bins, right=False) - 1
-    val_interval_indices    = np.digitize(val_back_indices, bins, right=False) - 1
-    test_interval_indices   = np.digitize(test_back_indices, bins, right=False) - 1
+        start_index = (index * self.batch_size) 
+        end_index   = min(start_index + self.batch_size, len(self.img_indices))
 
-    # Map the interval indices to the corresponding photflams values | same length as indices now
-    train_photflams         = track[:,[inds[f]+3 for f in filters]][train_interval_indices]
-    val_photflams           = track[:,[inds[f]+3 for f in filters]][val_interval_indices]
-    test_photflams          = track[:,[inds[f]+3 for f in filters]][test_interval_indices]
+        batch_length = end_index - start_index
 
-    
-    if not smoothing:
-        print('Using non-smoothed standardising')
-        standardise         = np.load(os.path.join(dataset_path, 'standardising.npy'))
-    else:
-        print('Using smoothed standardising')
-        standardise         = np.load(os.path.join(dataset_path,'standardising_smoothed.npy'))
-    
-    print('Stds images \n', standardise)
+        self.current_imgs_id = self.img_indices[start_index:end_index]
+        self.current_back_id = self.back_indices[start_index:end_index]
 
-    if 'CNN' in version.upper():
-        standardise_dage    = np.load(os.path.join(dataset_path,'standardising_dage.npy'))
-        print('Stds age and distance \n', standardise_dage)
-    else:
-        standardise_dage = None
-    
-    train_inputs = (
-        data_dir, 
-        np.arange(n_train), 
-        batch_size_tot, 
-        filters,
-        'train', 
-        back, 
-        trans, 
-        train_photflams, 
-        train_back_indices, 
-        subresolution, 
-        cmdresolution,
-        version,
-        smoothing,
-        standardise,
-        standardise_dage,
-        std_col
-        )
+        if batch_length < self.batch_size: #Get other random images to fill an incomplete batch
+            random_imgs_ids = np.random.choice(self.img_indices, self.batch_size - batch_length, replace=False)
+            self.current_imgs_id = np.append(self.current_imgs_id, random_imgs_ids)
 
-    val_inputs = (
-        data_dir,
-        np.arange(n_val), 
-        batch_size_tot, 
-        filters,
-        'val', 
-        back, 
-        trans, 
-        val_photflams, 
-        val_back_indices, 
-        subresolution, 
-        cmdresolution,
-        version,
-        smoothing,
-        standardise,
-        standardise_dage,
-        std_col
-        )
-
-    test_inputs = (
-        data_dir,
-        np.arange(Ntest),
-        batch_size_tot, 
-        filters,
-        'test',
-        back,
-        trans,
-        test_photflams,
-        test_back_indices,
-        subresolution,
-        cmdresolution,
-        version,
-        smoothing,
-        standardise,
-        standardise_dage,
-        std_col
-        )
-
-    split_return = [sp in split.lower() for sp in ['train', 'val', 'test']]
-    all_inputs  = [train_inputs, val_inputs, test_inputs]
-    return [inp for inp, keep in zip(all_inputs, split_return) if keep]
-
-def build_dataset(cfg_dset, ngpus = 1, std_col = True):
-
-    train_inputs, val_inputs    = get_inputs(cfg_dset, ngpus, 'train val', std_col)
-    output_signature            = get_output_signature(cfg_dset)
-
-    train_dataset = tf.data.Dataset.from_generator(
-        lambda: data_wrapper(train_inputs), 
-        output_signature=output_signature
-        )
-
-    val_dataset = tf.data.Dataset.from_generator(
-        lambda: data_wrapper(val_inputs),
-        output_signature=output_signature
-        )
-
-    return train_dataset, val_dataset
-
-
-def get_output_signature(cfg_dset):
-    
-    filters         = cfg_dset.filters
-    version         = cfg_dset.version
-    subresolution   = cfg_dset.subresolution
-    cmdresolution   = cfg_dset.cmdresolution
-    
-    if 'CNN' in version.upper():
+            random_back_ids = np.random.choice(self.back_indices, self.batch_size - batch_length, replace=False)
+            self.current_back_id = np.append(self.current_back_id, random_back_ids)
         
-        if cmdresolution is not None:
+        if self.mocca_force:
+            total_images = len(self.current_imgs_id)
+            # round to nearest integer so small fractions have an effect occasionally
+            replace_nums = int(round(self.mocca_force * total_images))
+            if replace_nums:
+                replace_imgs = np.random.choice(total_images, replace_nums, replace=False)
 
-            if len(filters) == 3:
+                # if we don't have enough unique mocca ids, allow sampling with replacement
+                if len(self.mocca_ids) >= replace_nums:
+                    replace_with = np.random.choice(self.mocca_ids, replace_nums, replace=False)
+                else:
+                    replace_with = np.random.choice(self.mocca_ids, replace_nums, replace=True)
+
+                self.current_imgs_id[replace_imgs] = replace_with
+
+                #print('Mocca force set to', self.mocca_force)
+                #print('Images are:', self.img_ids[self.current_imgs_id])
+                #print(sum(['SIM_' not in simname for simname in self.img_ids[self.current_imgs_id]]), 'mocca images found out of', len(self.img_ids[self.current_imgs_id]))
+
+        (self.maps, self.backs, self.info, 
+         self.photf, self.photzpt, self.photbw, 
+         self.extinction)  = load_data(
+            self.img_ids[self.current_imgs_id], 
+            self.back_ids[self.current_back_id],             
+            self.subresolution)
+        
+        #Augmentation: rotate images by 0,90,180,270 degrees                
+        if self.split != 'test':
+            rot_maps = np.random.choice(4, self.maps.shape[0])
+            for idx, rot in enumerate(rot_maps):
+                self.maps[idx] = np.rot90(self.maps[idx], rot, axes=(0,1))  # rotate entire multi-channel image
+                   
+            rots = rot_maps*(np.pi/2)
+            theta_new = self.info[:,3] + rots
+            
+            # wrap back into (-π/2, +π/2]
+            theta_new = ((theta_new + np.pi/2) % np.pi) - np.pi/2
+            
+            self.info[:,3] = theta_new
+            del theta_new
+
+
+    def extract_standardisation(self): #TODO: Go over all the indices!!!
+
+        self.flux_stds = self.stds_maps[0]
+        self.mags_stds = self.stds_maps[1]
+        self.cols_stds = self.stds_maps[2]
+        self.cmds_stds = self.stds_maps[3]        
+            
+        self.mass_stds = self.stds_maps[4]
+    
+        self.age_stds  = self.stds_maps[5]
+        self.dis_stds  = self.stds_maps[6]
+        self.ell_stds  = self.stds_maps[7]
+        self.p_a_stds  = self.stds_maps[8]
+
+
+    def standardise_data(self):
                 
-                if np.any(np.isin(['CMD12', 'CMD13', 'CMD23'] , version.upper())):
+        self.mags_std       = self.mags.copy()
+        self.cols_std       = self.cols.copy()
+        self.clean_mags_std = self.clean_mags.copy()
+        
+        #CMDs are lists/tuples either with one entry or three
+        self.CMDs_std = []
 
-                    output_signature = (
-                        (                
-                            tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  
-                            tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   
-                        ),
-                            tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
-                            )
+        self.mass_std = (self.mass - self.mass_stds[0]) / self.mass_stds[1]
+        
+        self.age_std = (self.age - self.age_stds[0]) / self.age_stds[1]
+        self.dis_std = (self.dis - self.dis_stds[0]) / self.dis_stds[1]
+        self.ell_std = (self.ell - self.ell_stds[0]) / self.ell_stds[1]
+        #self.p_a_std = (self.p_a - self.p_a_stds[0]) / self.p_a_stds[1]
+
+
+        #Each passband is standardised the same way -- only subtracting the mean
+        self.mags_std       = (self.mags - self.mags_stds[0])
+        self.clean_mags_std = (self.clean_mags - self.mags_stds[0])
+        #if self.cstd == 1:
+            #self.cols_std       = (self.cols - np.mean(self.cols_stds[0])) / self.cols_stds[1]
+
+            
+        if len(self.filters) == 3:
+            for i,f in enumerate(self.filters):
+                if self.cmdresolution is not None:
+                    cmd_2std        = self.CMDs[i].copy()
                     
-                else:
+                    cmd_2std[...,0] = (cmd_2std[...,0] - self.cmds_stds[0]) / self.cmds_stds[1] # Global standardisation
+                    #if self.cstd == 1:
+                        #cmd_2std[...,1] = (cmd_2std[...,1] - self.cols_stds[0]) / self.cols_stds[1] # Colours are unstandardised
+                    cmd_2std[...,2] = cmd_2std[...,2] - self.mags_stds[0]              # Same values as mags
+                                        
+                    self.CMDs_std.append(cmd_2std)
 
-                    output_signature = (
-                    (
-                        tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs1
-                        tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32),  # CMDs2
-                        tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs3
-                    ),
-                        tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
-                        )
-            else:
-                #TODO: What about lums + cols + CMD??
-                output_signature = (
-                (                    
-                    tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs3
-                ),
-                    tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
-                    )
-        else:            
-            if len(filters) == 3:
-                raise NotImplementedError()
-            else:                
-                output_signature = (
-                    (
-                        tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
-                        tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # cols
-                        ),
-                        tf.TensorSpec(shape=(None, 2), dtype=tf.float32) 
-                    )            
-                
-    elif 'CED' in version.upper():
-
-        if cmdresolution is not None:
-
-            if len(filters) == 3:
-
-                if np.any(np.isin(['CMD12', 'CMD13', 'CMD23'] , version.upper())):
-                    raise NotImplementedError()
-                else:
-                    raise NotImplementedError()
-            else:
+        elif len(self.filters) == 2: #only 1 colour image and 1 CMD!
+            if self.cmdresolution is not None:
+                cmd_2std        = self.CMDs.copy()
+                cmd_2std[...,0] = (cmd_2std[...,0] - self.cmds_stds[0]) / self.cmds_stds[1]
+                #if self.cstd == 1:
+                    #cmd_2std[...,1] = (cmd_2std[...,1] - self.cols_stds[0]) / self.cols_stds[1]
+                cmd_2std[...,2] = cmd_2std[...,2] - self.mags_stds[0]
+                self.CMDs_std.append(cmd_2std)   
 
 
-                output_signature = (
-                    (
-                        tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
-                        tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),   # cols
-                        tf.TensorSpec(shape=(None, cmdresolution, cmdresolution, 3), dtype=tf.float32)   # CMDs3
-                    ),
-                        tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
-                                    )                       
 
+class RealData: #Load real images, (un)standardise!
+    def __init__(
+        self,
+        path,                 
+        filters, 
+        subresolution = 300, 
+        cmdresolution = 64,        
+        smoothing = 0,
+        smooth_all = False,
+        cstd = 1,
+        **kwargs):
+        
+        self.path           = path        
+        self.filters        = [f.upper() for f in filters]
+        self.subresolution  = subresolution
+        self.cmdresolution  = cmdresolution        
+        self.sigma          = smoothing #use gaussian smoothing ??
+        self.smooth_all     = smooth_all
+        self.std_col        = cstd
+        xtra                = kwargs.get('xtra', '_slim')
+        self.stds_maps      = np.loadtxt(os.path.join(path, f'standardisation/standardisation{xtra}.txt'))        
+
+        realGC_path = kwargs.get('GCpath', '/home2020/home/observatoire/marklund/pidoc/NewDataset/')
+
+        #Load images -- we could move this to path?
+        images          = np.load(os.path.join(realGC_path,'GCs.npy'))
+        df              = read_csv(os.path.join(realGC_path,'GCs.csv'))
+        self.photflams  = df[[f'PHOTFLAM_{f}' for f in self.filters]].to_numpy()        
+        self.photzpts   = np.zeros_like(self.photflams)
+        for i,f in enumerate(self.filters):
+            self.photzpts[...,i] = PHOTZPT[f]
+        
+        images          = images[...,[INDS[f] for f in self.filters]]
+        self.myGCs      = df
+
+        use_extinction = kwargs.get('use_extinction', False)
+
+        if use_extinction:
+            A_lambdas = read_csv(os.path.join(realGC_path, 'MW_extinction_table.csv'))
+            #A_lambdas = read_csv('/home2020/home/observatoire/marklund/pidoc/NewDataset/Usher24_extinction_table.csv')            
+            selected_GCs = np.isin(self.myGCs['Name'], A_lambdas['Name'])
+                        
+            self.myGCs  = self.myGCs[selected_GCs].reset_index(drop=True)            
+            matched_GC_names, index = np.unique(self.myGCs['Name'].values, return_index=True)
+
+            self.myGCs      = self.myGCs.loc[index]
+            images          = images[selected_GCs][index]
+            self.photflams  = self.photflams[selected_GCs][index]
+            self.photzpts   = self.photzpts[selected_GCs][index]
+
+            #Order A_lambdas according to myGCs:            
+            A_lambdas = A_lambdas.set_index('Name').reindex(matched_GC_names).reset_index()
+            extinctions = {f:A_lambdas[f'A_{f}'] for f in self.filters}                        
         else:
+            extinctions = None
 
-            if len(filters) == 3:
-                raise NotImplementedError()
+        if self.smooth_all:
+            images = gaussian_filter(images, sigma=(0,self.sigma,self.sigma,0))
+
+        self.Nimgs = len(images)
+
+        self.GC_mags = cps2mags(images, self.photflams, self.photzpts)
+
+        if extinctions is not None:
+            for i,f in enumerate(self.filters):              
+                print(np.asarray(extinctions[f]))  
+                self.GC_mags[...,i] -= np.asarray(extinctions[f])[:,None,None]
+
+        self.GC_cols, self.GC_cmds = get_colours(self.GC_mags, self.filters, self.cmdresolution)
+        
+        if len(self.filters) == 3:
+            (self.GC_cmd1, self.GC_cmd2, self.GC_cmd3) = self.GC_cmds
+        else:
+            self.GC_cmd1 = self.GC_cmds
+            if isinstance(self.GC_cmd1, list) or isinstance(self.GC_cmd1, tuple):
+                self.GC_cmd1 = self.GC_cmd1[0]  #Only one CMD
+                
+        #self.extract_standardisation_real()        #...optuna
+        self.extract_standardisation_synthetic()    #...optuna2
+        self.standardise_data()                     #CMDs_std should be a list
+                
+        if self.cmdresolution is not None:
+            if self.std_col == -1:
+                X_set = (self.GC_mags_std, *self.CMDs_std)
             else:
-                output_signature = (
-                    (
-                        tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32),  # lums[..., 1]
-                        tf.TensorSpec(shape=(None, subresolution, subresolution), dtype=tf.float32)   # cols
-                    ),
-                        tf.TensorSpec(shape=(None, subresolution, subresolution, 2), dtype=tf.float32)    
-                                    )       
-      
-    return output_signature
-# EOF
+                X_set = (self.GC_mags_std, self.GC_cols_std, *self.CMDs_std)
+        else:
+            if self.std_col == -1:
+                X_set = (self.GC_mags_std, self.GC_cols_std)
+            else:
+                X_set = (self.GC_mags_std)
+        
+        self.x_set = tuple(x.astype(np.float32) for x in X_set)        
+
+    def extract_standardisation_synthetic(self): 
+
+        #self.flux_stds = self.stds_maps[[INDS[f] for f in self.filters]].astype(np.float32)
+        self.mags_stds = self.stds_maps[1].astype(np.float32)
+        self.cols_stds = self.stds_maps[2].astype(np.float32)
+        self.cmds_stds = self.stds_maps[3].astype(np.float32)
+            
+        self.mass_stds = self.stds_maps[4].astype(np.float32)
+    
+        self.age_stds  = self.stds_maps[5].astype(np.float32)
+        self.dis_stds  = self.stds_maps[6].astype(np.float32)
+        self.ell_stds  = self.stds_maps[7].astype(np.float32)
+        self.p_a_stds  = self.stds_maps[8].astype(np.float32)
+
+    def standardise_data(self): #TODO: Update this consistently with with normal generator
+
+        self.GC_mags_std = self.GC_mags.copy()
+        self.GC_cols_std = self.GC_cols.copy()
+        self.GC_cmd1_std = self.GC_cmd1.copy()
+    
+        self.GC_mags_std = (self.GC_mags - self.mags_stds[0]) #/ self.mags_stds[i,1]
+
+        if len(self.filters) == 3:
+            
+            if self.cmdresolution is not None:
+                self.GC_cmd2_std = self.GC_cmd2.copy()
+                self.GC_cmd3_std = self.GC_cmd3.copy()
+
+                self.GC_cmd1_std[...,0] = (self.GC_cmd1[...,0] - self.cmds_stds[0]) / self.cmds_stds[1]
+                #self.GC_cmd1_std[...,1] = (self.GC_cmd1[...,1] - self.cols_stds[0,0]) / self.cols_stds[0,1]
+                self.GC_cmd1_std[...,2] = (self.GC_cmd1[...,2] - self.mags_stds[0]) #/ self.mags_stds[1,1] #F475W
+                
+                self.GC_cmd2_std[...,0] = (self.GC_cmd2[...,0] - self.cmds_stds[0]) / self.cmds_stds[1]
+                #self.GC_cmd2_std[...,1] = (self.GC_cmd2[...,1] - self.cols_stds[1,0]) / self.cols_stds[1,1]
+                self.GC_cmd2_std[...,2] = (self.GC_cmd2[...,2] - self.mags_stds[0]) #/ self.mags_stds[2,1] #F814W
+                
+                self.GC_cmd3_std[...,0] = (self.GC_cmd3[...,0] - self.cmds_stds[0]) / self.cmds_stds[1]
+                #self.GC_cmd3_std[...,1] = (self.GC_cmd3[...,1] - self.cols_stds[2,0]) / self.cols_stds[2,1]
+                self.GC_cmd3_std[...,2] = (self.GC_cmd3[...,2] - self.mags_stds[0]) #/ self.mags_stds[2,1] #F814W
+
+                self.CMDs_std = [self.GC_cmd1_std, self.GC_cmd2_std, self.GC_cmd3_std]
+            else:
+                self.CMDs_std = None
+                        
+            #self.GC_cols_std = (self.GC_cols - self.cols_stds[0]) / self.cols_stds[1]
+
+        elif len(self.filters) == 2:
+            if self.cmdresolution is not None:
+                self.GC_cmd1_std[...,0] = (self.GC_cmd1[...,0] - self.cmds_stds[0]) / self.cmds_stds[1]
+                #self.GC_cmd1_std[...,1] = (self.GC_cmd1[...,1] - self.cols_stds[0]) / self.cols_stds[1]            
+                self.GC_cmd1_std[...,2] = (self.GC_cmd1[...,2] - self.mags_stds[0]) #/ self.mags_stds[-1,1]
+                
+                self.CMDs_std = [self.GC_cmd1_std]
+            else:
+                self.CMDs_std = None
+
+            #self.GC_cols_std        = (self.GC_cols - self.cols_stds[0]) / self.cols_stds[1]
+

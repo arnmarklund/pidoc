@@ -1,369 +1,452 @@
 import os
+import time
+import h5py
+
 import numpy as np
 
-from pandas import read_csv, errors
 from omegaconf import OmegaConf
-from scipy.ndimage import gaussian_filter
 
-import scipy.integrate as integrate
 import astropy.units as u
 
-#Constants
-vega = {'F336W': 3.30879e-9, 
-        'F475W': 5.26539e-9, 
-        'F814W': 1.13481e-9}
-
-mags = {'F336W' : 5.49,
-        'F475W' : 5.19,
-        'F814W' : 4.12}
-
-inds = {'F336W' : 0,
-        'F475W' : 1,
-        'F814W' : 2,
-        'MASS'  : 3}
+from .constants import *
 
 def create_dir(dir_path):
     if not os.path.exists(dir_path):
         os.makedirs(dir_path)
     return
 
-def get_current_version_dir(exp_dir):
-    if os.path.exists(exp_dir):
-        try:
-            epochs = read_csv(os.path.join(exp_dir, 'training-log.csv'))
-            versions = epochs['epoch']
-            curr_version = max(versions) + 1 if versions else 0
-        except FileNotFoundError and errors.EmptyDataError:
-            curr_version = 0
-    else:
-        curr_version = 0
-        
-    return curr_version
+def model_setup(cfg, verbose = True):
+    print(OmegaConf.to_yaml(cfg))
 
+def get_indices(rnd, sims): #Only used in generate
+    """
+    Docstring for get_indices
+    
+    :param rnd: random integers to map to images
+    :param sims: Dictionary of simulations (keys) and number of images to consider (values)
+    Used to set up the "edges", e.g if sim1 has 100 images, an index between 0-99 will point to this simulation
+    while an index 100-199 would point to sim2, assuming sim2 has equally many images as sim1.
+    """
 
-def build_training_log(log_keys, nstart=1, log_path=None):
-    mylog = {}
-    if nstart == 1:
-        for k in log_keys:
-            mylog[k] = []
-    else:
-        log_pre = np.load(log_path, allow_pickle=True)["log"].item()
-        for k in log_keys:
-            mylog[k] = log_pre[k][:nstart]
-    return mylog
-
-
-def load_complementary_data(data_dir, filters, split):
-
-    back                = np.load(os.path.join(data_dir, 'Backgrounds.npy')) #HST PHAT backgrounds
+    
+    #sims could be training or testing
+    edges = np.array([0] + list(sims.values())[:-1])
+    get_sim = {}
+    get_img = {}
+    for i,key in enumerate(sims.keys()):        
+        get_sim[i] = key        
+        get_img[i] = lambda x,i=i: x - edges[i]    #gives the index of an image, e.g. img_10.hd5 of sim2 if x = 111 and len(sim1) = 100
             
-    trans               = {f.upper():np.loadtxt(os.path.join(data_dir, f'TransmissionCurves/HST_WFC3_UVIS1.{f.upper()}.dat')) for f in filters}
+    indices = np.digitize(rnd, edges) - 1
     
-    track               = np.loadtxt(os.path.join(data_dir, 'tracker.dat')) #File is not limited to filter1 and filter2
+    return indices, get_sim, get_img
 
-    if split != 'create':
-        train_back_indices  = np.loadtxt(os.path.join(data_dir,'dataset/indices_train_back.dat')).astype(np.int64) #Defined in NewDataset/dataset/tests.ipynb
+def get_paths(rnd, ind, fsim, fimg, hdir = '', fold = 'Mocks'): #Only used in generate 
+    if isinstance(ind, (int, np.int32, np.int64)):
+        ind = [ind]
+        rnd = [rnd]
+    paths   = [os.path.join(hdir, fsim[i], fold, f'img_{fimg[i](n)}.hd5') for i,n in zip(ind, rnd)]
+    return paths
+
+def get_paths2(rnd, ind, fsim, hdir = '', fold = 'Mocks'): #Only used in generate 
+    #ind points to a simulation, but we can choose rnd freely 
+    # within the number of mock images of that simulation.
+    # e.g. if ind points to SIM_C_R4_ff02 -> n can be 0-17999
     
-        val_back_indices    = np.loadtxt(os.path.join(data_dir,'dataset/indices_val_back.dat')).astype(np.int64)
+    if isinstance(ind, (int, np.int32, np.int64)):
+        ind = [ind]
+        rnd = [rnd]
+    paths   = [os.path.join(hdir, fsim[i], fold, f'img_{n}.hd5') for i,n in zip(ind, rnd)]
+    return paths
+
+def load_xtra(path, split, xtra = '2'):
+
+    if split.lower() == 'train': 
+        img_ids, back_ids = np.loadtxt(os.path.join(path, 'dataset', f'training_indices{xtra}'), dtype=str, unpack=True)
+    elif split.lower() == 'val': 
+        img_ids, back_ids = np.loadtxt(os.path.join(path, 'dataset', f'validation_indices{xtra}'), dtype=str, unpack=True)
+    elif split.lower() == 'test': 
+        img_ids, back_ids = np.loadtxt(os.path.join(path, 'dataset', f'testing_indices{xtra}'), dtype=str, unpack=True)
+
+    stds = np.loadtxt(os.path.join(path, f'standardisation/standardisation{xtra}.txt'))    #DO NOT CHANGE FOR FINETUNING PURPOSES
     
-        test_back_indices   = np.loadtxt(os.path.join(data_dir,'dataset/indices_test_back.dat')).astype(np.int64)
+    return img_ids, back_ids, stds
+
+def load_data(images, backgrounds, subresolution): 
+
+    N           = len(images)
+    maps        = np.zeros((N, subresolution, subresolution, 4))
+    back        = np.zeros((N, subresolution, subresolution, 3))
+    info        = np.zeros((N, 4))                                 #age, distance, ellipticity, pos angle
+    photf       = np.zeros((N, 3))
+    photzpt     = np.zeros((N, 3))
+    photbw      = np.zeros((N, 3))
+    extinction  = np.zeros((N, 3))
+
+    for j,(f1,f2) in enumerate(zip(images, backgrounds)):
+                
+        with h5py.File(f1, 'r') as d:
+
+            info[j,0]           = d.attrs['age']
+            info[j,1]           = d.attrs['dis']
+            info[j,2]           = d.attrs['ellipticity']
+            info[j,3]           = d.attrs['pos_angle']
+            filters             = d.attrs['filters']
+
+            for i,f in enumerate(filters):
+                maps[j, ..., i] = d[f][:]
+            maps[j, ..., -1]    = d['mass'][:]
+
+        with h5py.File(f2, 'r') as b:
+            for i,f in enumerate(filters):
+                back[j, ..., i] = b[f][:]                           # e- / s
+                
+                photf[j,i]      = b.attrs[f'photflam_{f}']
+                photzpt[j,i]    = b.attrs[f'photzpt_{f}']
+                photbw[j,i]     = b.attrs[f'photbw_{f}']
+                extinction[j,i] = b.attrs[f'MW_extinction_{f}']
+
+    return maps, back, info, photf, photzpt, photbw, extinction
+
+def load_mocca(path, sim, backgrounds, subresolution, filters): #Only relevant for old MOCCA mock images. New one is compatible with load_data
+
+    maps = np.load(os.path.join(path, f'maps_{sim}.npy'))
+    info = np.load(os.path.join(path, f'info_{sim}.npy'))
+
+    N = len(info)
     
-    if split is None:
-        indices = (train_back_indices, val_back_indices, test_back_indices)
-    elif split.lower() == 'train':
-        indices = train_back_indices
-    elif split.lower() == 'val':
-        indices = val_back_indices
-    elif split.lower() == 'test':
-        indices = test_back_indices
-    elif split == 'create':
-        indices = None
+    photf       = np.zeros((N, 3))
+    photzpt     = np.zeros((N, 3))
+    photbw      = np.zeros((N, 3))
+    extinction  = np.zeros((N, 3))    
+    back = np.zeros((N, subresolution, subresolution, 3))
 
-    get_inds = [inds[f.upper()] for f in filters]
+    backs_paths = np.random.choice(backgrounds, N)
 
-    return back[...,get_inds], trans, track, indices
+    for j,f2 in enumerate(backs_paths):
+        with h5py.File(f2, 'r') as b:
+            for i,f in enumerate(filters):
+                back[j, ..., i] = b[f][:]                           # e- / s
+                photf[j,i]      = b.attrs[f'photflam_{f}']
+                photzpt[j,i]    = b.attrs[f'photzpt_{f}']
+                photbw[j,i]     = b.attrs[f'photbw_{f}']
+                extinction[j,i] = b.attrs[f'MW_extinction_{f}']
 
+    return maps, back, info, photf, photzpt, photbw, extinction
 
+def add_noise(lums, dis, backgrounds, photflams, filters, **kwargs):
 
-def load_data_chunk(current_chunk_indices, file_path, split, total_samples, filters, subresolution, version):
-    #used to have start_index, end_index, instead of current_chunk_indices
-    #Luminosities and mass
-    fp      = np.memmap(os.path.join(file_path , f'dataset/images_{split}_set_unstd.dat'), dtype='float32', mode='r', shape=(total_samples, subresolution, subresolution, 4))
-    images = fp[current_chunk_indices].copy()
-    del fp  # Close the memory-mapped file
+    mags        = np.zeros_like(lums)
+    mask        = kwargs.get('mask', None)
+    photzpt     = kwargs.get('photzpt', np.array([zpt for zpt in PHOTZPT.values()]))    
+    rotate      = kwargs.get('rotate', True)
 
-    get_inds = [inds[f.upper()] for f in filters]
-
-    lums = images[...,get_inds]
-
-
-    if 'CNN' in version:
-        fp      = np.memmap(os.path.join(file_path, f'dataset/information_{split}_set_unstd.dat'), dtype='float32', mode='r', shape=(total_samples, 4))
-        info    = fp[current_chunk_indices].copy() #only age and distance for now | array to allow for normalisation as it is read only
-        del fp 
-
-        outp = info[:, :2] #age and distance
-
-    elif 'CED' in version:
-
-        outp = images[...,inds['MASS']]
-
-    return lums, outp 
-
-
-def Lsun2ergs(GC, filters = ['F336W', 'F475W', 'F814W']):
-    newGC_cps   = np.zeros_like(GC)
+    #--- Data augmentation: rotate backgrounds by 0, 90, 180 or 270 deg ---#
+    if mags.ndim > 3:
+        B = mags.shape[0]
+    else:
+        B = 1
+        
+    if rotate:
+        rot_back = np.random.choice(4, B)
+        if B > 1:
+            for idx, rot in enumerate(rot_back):
+                backgrounds[idx] = np.rot90(backgrounds[idx], rot, axes=(0,1))
+        else: #TODO: Ugly so make a better flow
+            if mags.ndim == 4:
+                backgrounds = np.rot90(backgrounds, rot_back, axes=(1,2))
+            elif mags.ndim == 3 and mags.shape[0] == mags.shape[1]:
+                backgrounds = np.rot90(backgrounds, rot_back, axes=(0,1))
+            else:
+                backgrounds = np.rot90(backgrounds, rot_back, axes=(1,2))
+        
     for i,f in enumerate(filters):
-        #Step 1: Convert GC into e-/s
         
-        GlobC = (GC[...,i]*u.Lsun / u.kpc**2).to(u.erg/u.cm**2/u.s)
-        newGC_cps[...,i] = GlobC.value
+        #--- Convert mock image form luminosity into flux density ---#
+        if B > 1:
+            d = dis[:,None,None]
+            photf = photflams[:,i][:, np.newaxis, np.newaxis] #erg/cm2/s/Å / (electron/s)
+            photz = photzpt[:,i][:, np.newaxis, np.newaxis]            
+        else:
+            d = dis
+            photf = photflams[i]
+            photz = photzpt[i]
 
-    return newGC_cps
+        mag     = L2m(lums[...,i], d, f)                # ST apparent magnitude
+        np.nan_to_num(mag, False, 40., 40., 40.)
+        fdens   = mags2ergs(mag, photz)                   #flux_density
+        
+        #--- Convert mock image into counts per second ---#        
+        
+        cps     = fdens / photf
 
-def noise_the_GC(masks, GC, background, transmission_curve, PHOTFLAM, filters = ['F336W', 'F475W', 'F814W']):
-    rng = np.random.default_rng(seed=20000912)
+        #--- Add background and noise: Bialopetravicius et al. 2019 ---#
+        
+        backg = backgrounds[...,i]
+
+        if backg.ndim == 3:
+            axis = (1,2)
+        else:
+            axis = (0,1)
+
+        median  = np.nanmedian(backg, axis = axis)
+        if B > 1:
+            cps     += median[:,None,None]
+        else:
+            cps     += median
+        cps = np.float64(np.random.poisson(cps*TEXP[f]))
+        cps  /= TEXP[f]
+        if B > 1:
+            cps     -= median[:,None,None]
+        else:
+            cps     -= median
+
+        if mask is None:
+            cps += backg
+        else:                        
+            cps[mask] += backg[mask]                        
+        #--- Convert back to mags ---#
+        cps *= photf #flux density
+
+        mags[...,i] = ergs2mags(cps, photz)
+        np.nan_to_num(mags[...,i], False, 40., 40., 40.)
+
+    return mags
+
+
+def get_colours(magnitudes, filters, cmdresolution): #input flux density
+
+    CMDbins1 =  CMDbins['F336W-F475W']
+    CMDbins2 =  CMDbins['F336W-F814W']
+    CMDbins3 =  CMDbins['F475W-F814W']
+
+    if len(filters) == 3:
+
+        c1  = magnitudes[...,0] - magnitudes[...,1] #F336W - F475W
+        c2  = magnitudes[...,0] - magnitudes[...,2] #F336W - F814W
+        c3  = magnitudes[...,1] - magnitudes[...,2] #F475W - F814W
+
+        colours = np.concatenate([c1[...,np.newaxis],
+                                  c2[...,np.newaxis],
+                                  c3[...,np.newaxis]], axis = -1)
+
+        if cmdresolution is not None:
+            CMDs1 = hist2d_it(c1, magnitudes[...,1], CMDbins1)
+            CMDs2 = hist2d_it(c2, magnitudes[...,2], CMDbins2)
+            CMDs3 = hist2d_it(c3, magnitudes[...,2], CMDbins3)
+            CMDs = CMDs1, CMDs2, CMDs3
+        else:
+            CMDs = None
+    elif len(filters) == 2:
+        colours = magnitudes[...,0] - magnitudes[...,1] 
+
+        if cmdresolution is not None:
+            if 'F336W' not in filters:
+                CMDbin = CMDbins3
+            elif 'F475W' not in filters:
+                CMDbin = CMDbins2
+            elif 'F814W' not in filters:
+                CMDbin = CMDbins1
+                
+            CMDs = hist2d_it(colours, magnitudes[...,1], CMDbin, cmdresolution)
+        else:
+            CMDs = None
     
-    no_cluster, clean_cluster   = masks
-    regular_method              = ~(no_cluster + clean_cluster)
-
-    assert isinstance(GC, np.ndarray)           #mock image of GC
-    assert isinstance(background, np.ndarray)   #HST PHAT background
-    assert isinstance(transmission_curve, dict) #Transmission curves
-    assert isinstance(PHOTFLAM, np.ndarray)     #PHOTFLAM values
-
-    newGC       = np.zeros_like(GC)
-    newGC_cps   = np.zeros_like(GC)
-
-    exp_times = {'F336W': 23400., 'F475W': 32400., 'F814W': 28845.}
+    return colours, CMDs
     
-    if len(filters) < GC.shape[-1]:
-        raise Warning(f'Using {len(filters)} for array with {GC.shape[-1]} different bands...')
-        #can add rotation for backgrounds here
-
-
-    #Rotate backgrounds - data augmentation. Effectively an infinite amount of unique images
-    rots = np.random.choice(4, GC.shape[0])
-    for bk in rots:
-        background[bk,...,0] = np.rot90(background[bk,...,0], rots[bk])
-        background[bk,...,1] = np.rot90(background[bk,...,1], rots[bk])
-
-    for i,f in enumerate(filters): #might have to add another loop to do this thing in batches?
-
-        #--------------------------------------------#
-        #Step 1: Convert GC into e-/s
         
-        photf = PHOTFLAM[:,i]*u.erg/u.cm**2/u.Angstrom
-        tcurv = transmission_curve[f.upper()]
-        GlobC = (GC[...,i]*u.Lsun / u.kpc**2).to(u.erg/u.cm**2/u.s)
-        backg = background[...,i] * (1/u.s)
-
-        #Integration is carried out pixel-by-pixel -> ok to divide by total area
-        tcurv_area = integrate.simpson(y=tcurv[:,1], x=tcurv[:,0])*u.Angstrom #per Ångström
-        GlobC /= tcurv_area
-        
-        GlobC /= photf[:, np.newaxis, np.newaxis] #electron/s
-        
-        
-        #--------------------------------------------#
-        #Step 2: Add Poisson noise
-        
-        median  = np.nanmedian(backg)
-        GlobC  += median
-        
+def hist2d_it(col, mag, CMDbin, N = 64):
     
-        GlobC   = np.float64(rng.poisson(GlobC.value*exp_times[f]))*GlobC.unit 
-        GlobC  /= exp_times[f]
-            
-        GlobC  -= median
-
-        #regular_method -> noised images with background.
-        #no_cluster     -> only backgrounds.
-        #clean_cluster  -> Poisson noised images with no backgrounds.
-
-        GlobC[regular_method]  += backg[regular_method]
-        GlobC[no_cluster]       = backg[no_cluster]
-
-        
-        #--------------------------------------------#
-        #Step 3: Convert back into Lsun/kpc2
-        
-        GlobC = GlobC * photf[:, np.newaxis, np.newaxis] # [electron/s] * [erg / cm^2 / electron / Å]
+    if col.ndim > 2:
+        B = col.shape[0]
+    else:
+        B = 1
     
-    
-        # --> erg/cm2/s per pixel. Since it's per pixel (one value), the integration can be made separate
-        F_int   = GlobC * tcurv_area
-        newGC_cps[...,i] = F_int.value
-        
-        newGC[...,i] = (F_int).to(u.Lsun/u.kpc**2) 
-        
-    return newGC, newGC_cps
-
-
-def add_positional_encoding(cmd_hist, normalised_edges): #Positions in CMD holds information!
-    h, w = cmd_hist.shape
-    
-    c1, c2, m1, m2 = normalised_edges
-    
-    col_coords = np.linspace(c1, c2, w).reshape(1, w).repeat(h, axis=0)
-    mag_coords = np.linspace(m2, m1, h).reshape(h, 1).repeat(w, axis=1) #CMD is y-axis inverted
-    
-    # Stack to form (H, W, 3)
-    return np.stack([cmd_hist, col_coords, mag_coords], axis=-1)
-
-def hist2d_it(col, mag, CMDbins, N = 64):
-    B = col.shape[0]
-    
-    bins = np.linspace(CMDbins[0], CMDbins[1], N+1), np.linspace(CMDbins[2], CMDbins[3], N+1)
+    bins = np.linspace(CMDbin[0], CMDbin[1], N+1), np.linspace(CMDbin[2], CMDbin[3], N+1)
     
     hists2d = np.zeros((B, N, N, 3), np.float32)
     
     # NxN col/mag coordinates!
-    col_coords = np.linspace(CMDbins[0], CMDbins[1], N).reshape(1, N).repeat(N, axis=0)
-    mag_coords = np.linspace(CMDbins[3], CMDbins[2], N).reshape(N, 1).repeat(N, axis=1) #CMD is y-axis inverted
-    
+    col_coords = np.linspace(CMDbin[0], CMDbin[1], N).reshape(1, N).repeat(N, axis=0)
+    mag_coords = np.linspace(CMDbin[3], CMDbin[2], N).reshape(N, 1).repeat(N, axis=1) #CMD is y-axis inverted
     
     for i in range(B):
-        mask1 = (CMDbins[0] < col[i]) & (col[i] < CMDbins[1])
-        mask2 = (CMDbins[2] < mag[i]) & (mag[i] < CMDbins[3])
-        mask = mask1*mask2
+
+        if B > 1:
+            colcmd = col[i].ravel()
+            magcmd = mag[i].ravel()
+        else:
+            colcmd = col.ravel()
+            magcmd = mag.ravel()
+
+        C, _, _ = np.histogram2d(colcmd, magcmd, bins = bins)
         
-        C, _, _ = np.histogram2d(col[i,mask], mag[i,mask], bins = bins)
-        
-        hists2d[i,...,0] = np.log1p(C.T[::-1]) #invert y-axis to match CMD coordinates
+        hists2d[i,...,0] = np.log1p(C.T) #invert y-axis to match CMD coordinates
         hists2d[i,...,1] = col_coords
         hists2d[i,...,2] = mag_coords
-        
-    return hists2d
-
-
-def prep_data(images, info, filters, cmdresolution, smooth = True):
-
-    # Prep observations into units used for piDOC 
-    # not standardised in this function, but constants part of output
     
-    GCs = images.copy()
-    mag = {}
-    
-    filters = [f.upper() for f in filters]
-    
-    #Load standardisation constants
-    standardise_imgs = np.load('/home2020/home/observatoire/marklund/pidoc/NewDataset/dataset/standardising.npy')
-    standardise_dage = np.load('/home2020/home/observatoire/marklund/pidoc/NewDataset/dataset/standardising_dage.npy')
-
-    if cmdresolution == 64:
-        move_index = 0
-    elif cmdresolution == 128:
-        move_index = 3
-    elif cmdresolution == 256:
-        move_index = 6
-        
-    lums_stds   = standardise_imgs[:3]
-    mag_stds    = standardise_imgs[7:10]
-    mass_stds   = standardise_imgs[3]
-    age_stds    = standardise_dage[0]
-    dis_stds    = standardise_dage[1]
-
-    
-    if len(filters) == 3:
-        #F336W - F475W
-        col_stds1   = standardise_imgs[4]
-        if cmdresolution is not None:
-            CMD_stds1   = standardise_imgs[10+move_index] 
-            CMD_bins1   = (-1.5, 2.0, 19.0, 28.0)    
-
-        #F336W - F814W
-        col_stds2   = standardise_imgs[5]
-        if cmdresolution is not None:
-            CMD_stds2   = standardise_imgs[11+move_index] 
-            CMD_bins2   = (0.0, 4.0, 18.0, 25.0)    
-        
-        #F475W - F814W
-        col_stds3   = standardise_imgs[6]
-        if cmdresolution is not None:
-            CMD_stds3   = standardise_imgs[12+move_index]
-            CMD_bins3   = (0.0, 4.0, 19.0, 28.0)    
-
-        col_stds = col_stds1, col_stds2, col_stds3
-        if cmdresolution is not None:            
-            CMD_stds = CMD_stds1, CMD_stds2, CMD_stds3
-            CMD_bins = CMD_bins1, CMD_bins2, CMD_bins3
-        else:
-            CMD_stds = None
-            CMD_bins = None
-
+    if B > 1:
+        return hists2d
     else:
-        if 'F814W' not in filters:
-            col_stds = standardise_imgs[4]
-            if cmdresolution is not None:       
-                CMD_stds = standardise_imgs[10+move_index] 
-                CMD_bins = (-1.5, 2.0, 19.0, 28.0)    
-        elif 'F475W' not in filters:
-            col_stds = standardise_imgs[5]
-            if cmdresolution is not None:       
-                CMD_stds = standardise_imgs[11+move_index] 
-                CMD_bins = (0.0, 4.0, 18.0, 25.0)    
-        elif 'F336W' not in filters:
-            col_stds = standardise_imgs[6]
-            if cmdresolution is not None:       
-                CMD_stds = standardise_imgs[12+move_index]
-                CMD_bins = (0.0, 4.0, 19.0, 28.0)    
-        
-        if cmdresolution is None:               
-            CMD_stds = None
-            CMD_bins = None
-
-    care_package = (mass_stds,
-                    lums_stds,
-                    mag_stds ,
-                    col_stds ,
-                    CMD_stds ,
-                    CMD_bins ,
-                    age_stds , 
-                    dis_stds )
-
-
-    #Backgrounds, transmission curves and the PHOTFLAM values for each background
-    trans = {f.upper():np.loadtxt(f"/home2020/home/observatoire/marklund/pidoc/NewDataset/TransmissionCurves/HST_WFC3_UVIS1.{f.upper()}.dat") for f in filters}
-    tcurv = {f.upper():integrate.simpson(y=trans[f.upper()][:,1], x=trans[f.upper()][:,0])*u.Angstrom for f in filters} #per Ångström
-
-    PHOTFLAMS = {f: info[f'PHOTFLAM_{f}'][:,np.newaxis, np.newaxis] for f in filters}
-
-    if smooth:
-        for f in filters:            
-            GCs[...,inds[f]] = gaussian_filter(GCs[...,inds[f]], (0,4,4))
-
-    GCs    /= u.s
-    flux    = {f : GCs[...,inds[f]] * PHOTFLAMS[f]*u.erg/u.cm**2/u.Angstrom * tcurv[f] for f in filters}
-    mag     = {f : mags[f]-2.5*np.log10(flux[f].value/vega[f]) for f in filters}
+        return hists2d[0]
     
-    if len(filters) == 3:
-        cols1 = mag[filters[0]] - mag[filters[1]]
-        cols2 = mag[filters[0]] - mag[filters[2]]
-        cols3 = mag[filters[1]] - mag[filters[2]]
+def updating_2dhist(truth, preds, bins : np.ndarray, hist = None):
 
-        if cmdresolution is not None:
-            CMDs1 = hist2d_it(cols1, mag[filters[1]], CMD_bins1, cmdresolution)
-            CMDs2 = hist2d_it(cols2, mag[filters[2]], CMD_bins2, cmdresolution)
-            CMDs3 = hist2d_it(cols3, mag[filters[2]], CMD_bins3, cmdresolution)
-            CMDs = CMDs1, CMDs2, CMDs3
-        else:
-            CMDs = None
-
-        cols = [cols1, cols2, cols3]
-        
+    if isinstance(bins, (tuple, list)):
+        binx, biny = bins
     else:
-        cols = mag[filters[0]] - mag[filters[1]]
-        if cmdresolution is not None:
-            CMDs = hist2d_it(cols, mag[filters[1]], CMD_bins, cmdresolution)
-        else:
-            CMDs = None
+        binx = biny = bins
+
+    # make the histogram
+    histo = np.histogram2d(truth.ravel(), preds.ravel(), bins = (binx, biny))
     
-    flux_in_Lsuns = {f : np.log10(flux[f].to(u.Lsun/u.kpc**2).value) for f in filters}
+    H = histo[0].T
+    xedges = histo[1]
+    yedges = histo[2]
 
-    return mag, flux_in_Lsuns, cols, CMDs, care_package
+    if hist is not None:
+        H += hist
+    
+    return H, (xedges, yedges)
+
+# Unit conversion functions
+
+# -- For Luminosity -- #
+def distance_modulus(d):
+    return 5 - 5*np.log10(d*1000) #distance in pc
+
+def m2L(m, d, f): 
+    M = m + distance_modulus(d)
+    L = 10 ** (-0.4 * (M - MAGS_ST[f])) #mags[f]    
+    return L
+
+def L2m(L, d, f):        
+    M = -2.5*np.log10(L) + MAGS_ST[f]
+    m = M - distance_modulus(d)
+    return m
+
+# -- For flux density -- #
+
+def ergs2lsun():
+    return (u.erg/u.s/u.cm**2).to(u.Lsun/u.kpc**2)
+
+def lsun2ergs():
+    return (u.Lsun/u.kpc**2).to(u.erg/u.s/u.cm**2)
+
+def lsun2mags(img,photzpt):
+    img_ergs = img*lsun2ergs()
+    return  -2.5*np.log10(img_ergs) + photzpt
+
+def ergs2mags(img,photzpt):    
+    return  -2.5*np.log10(img) + photzpt
+
+def mags2ergs(img, photzpt):
+    F = 10**(-0.4*(img - photzpt)) #ergs/cm2/s/Å
+    return F
+
+def mags2lsun(img, photzpt):
+    F = mags2ergs(img,photzpt) * ergs2lsun() #lsun/kpc2/Å
+    return F
+
+# -- To get flux -- #
+def flux_density2flux(img,photbw):
+    return img * photbw
+
+# CPS to other quantities
+
+def cps2mags(img, photflams, photzpt):    
+
+    if img.ndim >= 3:
+        if img.shape[0] == img.shape[1] and img.ndim == 3:
+            B = 1
+        else:
+            B = img.shape[0]                 
+    else:
+        B = 1
+    
+    if photflams.ndim > 1:
+        N = photflams.shape[-1]   
+    else:
+        N = photflams.shape[0]
+
+    mags = np.zeros_like(img)
+
+    for i in range(N):
+
+        if B > 1:
+            if img[...,i].ndim == 3:
+                photf   = photflams[:,i][:, np.newaxis, np.newaxis]
+                zpt     = photzpt[:,i][:, np.newaxis, np.newaxis]
+            elif img[...,i].ndim == 2:
+                photf   = photflams[:,i][:, np.newaxis]
+                zpt     = photzpt[:,i][:, np.newaxis]      
+            elif img[...,i].ndim == 1:
+                photf   = photflams[:,i]
+                zpt     = photzpt[:,i]    
+        else:
+            if photflams.ndim == 2:
+                photf   = photflams[:,i]
+                zpt     = photzpt[:,i]
+            else:
+                photf   = photflams[i]
+                zpt     = photzpt[i]
+                                    
+        flux = img[...,i] * photf # [electron/s] * [erg / cm^2 / s / (electron/s) / Å]                    
+        mags[...,i] = ergs2mags(flux, zpt)
+    
+    return mags
+
+def mags2cps(img, photflams, photzpt):    
+
+    if img.ndim >= 3:
+        if img.shape[0] == img.shape[1] and img.ndim == 3:
+            B = 1
+        else:
+            B = img.shape[0]                 
+    else:
+        B = 1
+
+        
+    if photflams.ndim > 1:
+        N = photflams.shape[-1]
+    else:
+        N = photflams.shape[0]
+
+    #Flux density!!
+    cps = np.zeros_like(img)
+
+    for i in range(N):
+
+        if B > 1:
+            if img[...,i].ndim == 3:
+                photf   = photflams[:,i][:, np.newaxis, np.newaxis]
+                zpt     = photzpt[:,i][:, np.newaxis, np.newaxis]
+            elif img[...,i].ndim == 2:
+                photf   = photflams[:,i][:, np.newaxis]
+                zpt     = photzpt[:,i][:, np.newaxis]      
+            elif img[...,i].ndim == 1:
+                photf   = photflams[:,i]
+                zpt     = photzpt[:,i]
+        else:
+            if photflams.ndim == 2:
+                photf   = photflams[:,i]
+                zpt     = photzpt[:,i]
+            else:
+                photf   = photflams[i]
+                zpt     = photzpt[i]
+        
+        flux = mags2ergs(img[...,i], zpt) #flux_density                
+        flux /= photf # [erg/cm^2/s/Å] * [erg / cm^2 / s / (electron/s) / Å]^-1                
+        cps[...,i] = flux
+    
+    return cps
 
 
-def model_setup(cfg):
-    if cfg.verbose:
-        print(OmegaConf.to_yaml(cfg))
+def rotated_ellipse(x, a, b, theta): #Perplexity's implementation
+    cos_theta = np.cos(theta)
+    sin_theta = np.sin(theta)
+    xc = x[0]
+    yc = x[1]
+    xct = xc * cos_theta + yc * sin_theta
+    yct = -xc * sin_theta + yc * cos_theta
+    return ((xct / a) ** 2 + (yct / b) ** 2) - 1

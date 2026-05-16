@@ -75,14 +75,22 @@ class DataGenerator(Sequence):
 
     def extract_batches(self): #Not needed for keras. Used to test the generator
         for i in range(self.__len__()):
-            X, y = self.__getitem__(i)
+            item = self.__getitem__(i)
+            if isinstance(item, tuple) and len(item) == 3:
+                X, y, _ = item
+            else:
+                X, y = item
             yield X[i], y[i]
 
     def get_full_dataset(self):
         X_batches = []
         y_batches = []
         for i in range(self.__len__()):
-            X, y = self.__getitem__(i)
+            item = self.__getitem__(i)
+            if isinstance(item, tuple) and len(item) == 3:
+                X, y, _ = item
+            else:
+                X, y = item
 
             if isinstance(X, (tuple, list)):            
                 X = np.concatenate(
@@ -99,7 +107,7 @@ class DataGenerator(Sequence):
 
     def on_epoch_end(self): 
 
-        if self.split != 'test': #TODO: change such that this only applies to train??
+        if self.split == 'train':
 
             if self.n_samples is not None:                        
                 self.img_indices = np.random.choice(
@@ -178,7 +186,7 @@ class DataGenerator(Sequence):
             backmag = cps2mags(self.backs, self.photf, self.photzpt)
             
             if len(self.age) > 1:
-                backmag -= self.extinction[-1,None,None,-1]
+                backmag -= self.extinction[:,None,None,:]
             else:
                 backmag -= self.extinction
             
@@ -226,6 +234,20 @@ class DataGenerator(Sequence):
             'p_a_sin2'   : self.p_a_sin2.astype(np.float32)
             }
 
+        if True: #TODO: Dont hardcode this | dont punish PA predictions if e~0
+            sample_weight = {}        
+            for k in y_set:
+                weights = np.ones_like(y_set[k]).astype(np.float32)
+
+                if 'p_a' in k:
+                    pa_weights = weights.copy()
+                    pa_weights[self.ell < 0.01] = 0.0
+                    sample_weight[k] = pa_weights
+                else:
+                    sample_weight[k] = weights
+
+            return x_set, y_set, sample_weight
+
         return x_set, y_set
 
     def extract_data(self, index):
@@ -272,7 +294,7 @@ class DataGenerator(Sequence):
             self.subresolution)
         
         #Augmentation: rotate images by 0,90,180,270 degrees                
-        if self.split != 'test':
+        if self.split == 'train':
             rot_maps = np.random.choice(4, self.maps.shape[0])
             for idx, rot in enumerate(rot_maps):
                 self.maps[idx] = np.rot90(self.maps[idx], rot, axes=(0,1))  # rotate entire multi-channel image

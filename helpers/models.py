@@ -318,7 +318,7 @@ def decoder_mass6b(encoded_source, encoded_dens,
     decoded = Conv2D(1, (3, 3), activation="linear", padding="same", name=output_name)(X6)
     return decoded
 
-def decoder_cmdimg(encoded, nfili, ndense): #removed dp, so if anything crashes this is why (just give it as the last argument, same for cmdimg2)
+def decoder_cmdimg(encoded, nfili, ndense):
     fusion  = Concatenate(axis=-1)(encoded)
     fusion  = Flatten()(fusion)
     x       = Dense(nfili, activation='relu')(fusion)
@@ -334,15 +334,9 @@ def decoder_cmdimg(encoded, nfili, ndense): #removed dp, so if anything crashes 
     p_a_cos2 = Dense(1, activation = 'linear', name = 'p_a_cos2')(x)
     p_a_sin2 = Dense(1, activation = 'linear', name = 'p_a_sin2')(x)    
 
-    # Future trained version should use this to normalise the vector...
-    #p_a_raw = Dense(2, activation = 'linear', name = 'p_a_raw')(x)
-    #p_a_norm = UnitNormalization(axis=-1, name = 'p_a_norm')(p_a_raw)
-    # then split for named outputs:
-    #p_a_cos2, p_a_sin2 = SplitCosSin(name='p_a_split')(p_a_norm)
-
-    return age, dis, ell, p_a_cos2, p_a_sin2 #p_a
+    return age, dis, ell, p_a_cos2, p_a_sin2
     
-def decoder_cmdimg2(encoded, nfili, ndense):
+def decoder_cmd(encoded, nfili, ndense): #WORK IN PROGRESS
     """Decoder that predicts angle as (cos(2*theta), sin(2*theta)).
 
     Returns: age, dis, ell, p_a_cos2, p_a_sin2
@@ -360,8 +354,12 @@ def decoder_cmdimg2(encoded, nfili, ndense):
     age = Dense(1, activation = 'linear', name = 'age')(x)
     dis = Dense(1, activation = 'linear', name = 'dis')(x)
     ell = Dense(1, activation = 'linear', name = 'ell')(x)
-    p_a_cos2 = Dense(1, activation = 'linear', name = 'p_a_cos2')(x)
-    p_a_sin2 = Dense(1, activation = 'linear', name = 'p_a_sin2')(x)
+    
+    p_a_raw = Dense(2, activation = 'linear', name = 'p_a_raw')(x)
+    p_a_norm = UnitNormalization(axis=-1, name = 'p_a_norm')(p_a_raw)
+    # then split for named outputs:
+    p_a_cos2, p_a_sin2 = SplitCosSin(name='p_a_split')(p_a_norm)
+
     return age, dis, ell, p_a_cos2, p_a_sin2
 
 
@@ -461,12 +459,104 @@ def network(subresolution, cmdresolution, nfilters, dp):
     return model
 
 
+def network_enorm(subresolution, cmdresolution, nfilters, dp):
+    #Uses a non-scaled standardisation to preserve the colour information
+    # E.g. mags_std = mags - mean
+    
+    if nfilters == 3:
+        input_flux = Input(shape=(subresolution, subresolution, 3))        
+        input_cols = Input(shape=(subresolution, subresolution, 3))
+            
+        if cmdresolution is not None:
+            input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))    
+            input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))    
+            input_CMDs3 = Input(shape=(cmdresolution, cmdresolution, 3))    
+            input_CMDs  = [input_CMDs1, input_CMDs2, input_CMDs3]
+    elif nfilters == 2:
+        input_flux = Input(shape=(subresolution, subresolution, 2))          
+        input_cols = Input(shape=(subresolution, subresolution, 1))
+        if cmdresolution is not None:
+            input_CMDs = Input(shape=(cmdresolution, cmdresolution, 3))    
+
+    # Encode the flux and colours, both separately and concatenated
+    encoded_flux, skip_connect_flux = encoder6(input_flux, dp)
+    encoded_cols, skip_connect_cols = encoder6(input_cols, dp)
+
+    flat_flux, flat_cols = Flatten()(encoded_flux), Flatten()(encoded_cols)
+
+    #START HERE
+    inputs = [input_flux, input_cols]
+    # Encode the CMDs
+    if cmdresolution is not None:
+        if nfilters == 3:
+            inputs += input_CMDs
+            encoded_CMDs = []
+            for i,inp in enumerate(input_CMDs):
+                i += 1
+                encoded_CMDs.append(CMD_branch(inp, i, dp))
+            encoded_CMD = Concatenate(axis=-1)(encoded_CMDs)    
+            init_filter = 256
+            dense_iters = int(np.sqrt(init_filter / 32))    #last Dense has length 32
+        elif nfilters == 2:
+            inputs.append(input_CMDs)
+            encoded_CMD = CMD_branch(input_CMDs, 1, dp)
+            init_filter = 128
+            dense_iters = int(np.sqrt(init_filter / 32))
+
+    # Decode the encoded space
+    flux = decoder_flux6b(
+        encoded_flux, 
+        encoded_cols,         
+        skip_connect_flux, 
+        skip_connect_cols,         
+        "flux", 
+        nfilters,
+        dp)
+    
+    mass = decoder_mass6b(
+        encoded_flux, 
+        encoded_cols,         
+        skip_connect_flux, 
+        skip_connect_cols,         
+        "mass", 
+        dp)
+
+    if cmdresolution is not None:
+        cmdimg_inp = [encoded_CMD, flat_flux, flat_cols]
+    else:
+        init_filter = 128
+        dense_iters = int(np.sqrt(init_filter / 32))
+        cmdimg_inp = [flat_flux, flat_cols]
+
+    age, dis, ell, p_a_cos2, p_a_sin2 = decoder_cmd(
+        cmdimg_inp,                         #to be concatenated and flattened
+        init_filter, 
+        dense_iters, 
+        )
+
+    model = Model(
+        inputs  =   inputs,
+        outputs =   {
+            "flux"      : flux,            
+            "mass"      : mass,
+            "age"       : age,
+            "dis"       : dis,
+            "ell"       : ell,
+            #"p_a"       : p_a
+            "p_a_cos2"  : p_a_cos2,
+            "p_a_sin2"  : p_a_sin2
+        }
+    )
+
+    return model
+
+
 def network_slim(subresolution, cmdresolution, nfilters, dp):
     #Uses a non-scaled standardisation to preserve the colour information
     # E.g. mags_std = mags - mean
     
     if nfilters == 3:
-        input_flux = Input(shape=(subresolution, subresolution, 3))                            
+        input_flux = Input(shape=(subresolution, subresolution, 3))
         if cmdresolution is not None:
             input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))    
             input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))    
@@ -478,7 +568,7 @@ def network_slim(subresolution, cmdresolution, nfilters, dp):
             input_CMDs = Input(shape=(cmdresolution, cmdresolution, 3))    
 
     # Encode the flux
-    encoded_flux, skip_connect_flux = encoder_slim(input_flux, dp)    
+    encoded_flux, skip_connect_flux = encoder_slim(input_flux, dp)
     flat_flux = Flatten()(encoded_flux)
 
     
@@ -514,87 +604,7 @@ def network_slim(subresolution, cmdresolution, nfilters, dp):
         dense_iters = int(np.sqrt(init_filter / 32))
         cmdimg_inp = [flat_flux]
 
-    age, dis, ell, p_a = decoder_cmdimg(
-        cmdimg_inp,                         #to be concatenated and flattened
-        init_filter, 
-        dense_iters, 
-        )
-
-    model = Model(
-        inputs  =   inputs,
-        outputs =   {
-            "flux"      : flux,            
-            "mass"      : mass,
-            "age"       : age,
-            "dis"       : dis,
-            "ell"       : ell,
-            "p_a"       : p_a
-        }
-    )
-    return model
-
-def network_slim2_new(subresolution, cmdresolution, nfilters, dp):
-    #Uses a non-scaled standardisation to preserve the colour information
-    # E.g. mags_std = mags - mean
-    
-    if nfilters == 3:
-        input_flux = Input(shape=(subresolution, subresolution, 3))                            
-        if cmdresolution is not None:
-            input_CMDs1 = Input(shape=(cmdresolution, cmdresolution, 3))    
-            input_CMDs2 = Input(shape=(cmdresolution, cmdresolution, 3))    
-            input_CMDs3 = Input(shape=(cmdresolution, cmdresolution, 3))    
-            input_CMDs  = [input_CMDs1, input_CMDs2, input_CMDs3]
-    elif nfilters == 2:
-        input_flux = Input(shape=(subresolution, subresolution, 2))                  
-        if cmdresolution is not None:
-            input_CMDs = Input(shape=(cmdresolution, cmdresolution, 3))    
-
-    # Encode the flux
-    encoded_flux, skip_connect_flux = encoder_slim2(input_flux, dp)    
-    flat_flux = Flatten()(encoded_flux)
-
-    # Encode the CMDs
-    inputs = [input_flux]
-    if cmdresolution is not None:
-        if nfilters == 3:
-            inputs += input_CMDs
-            encoded_CMDs = []
-            for i,inp in enumerate(input_CMDs):
-                i += 1
-                encoded_CMDs.append(CMD_branch(inp, i, dp))
-            encoded_CMD = Concatenate(axis=-1)(encoded_CMDs)    
-            init_filter = 256
-            dense_iters = int(np.sqrt(init_filter / 32))    #last Dense has length 32
-        elif nfilters == 2:
-            inputs.append(input_CMDs)
-            encoded_CMD = CMD_branch(input_CMDs, 1, dp)
-            init_filter = 128
-            dense_iters = int(np.sqrt(init_filter / 32))
-
-    # Decode the encoded flux into "clean" flux + mass
-    XFlux = decoder_slim2_new(
-        encoded_flux,         
-        skip_connect_flux,                 
-        nfilters,
-        dp)
-    flux = Conv2D(nfilters, (3, 3), activation="linear", padding="same", name='flux')(XFlux)
-    
-    #DOES THIS MAKE ANY SENSE AT ALL?
-    XMass = decoder_slim2_new(
-        encoded_flux,         
-        skip_connect_flux,                 
-        nfilters,
-        dp)
-    mass = Conv2D(1, (3, 3), activation="linear", padding="same", name='mass')(XMass)    
-
-    if cmdresolution is not None:
-        cmdimg_inp = [encoded_CMD, flat_flux]
-    else:
-        init_filter = 128
-        dense_iters = int(np.sqrt(init_filter / 32))
-        cmdimg_inp = [flat_flux]
-
-    age, dis, ell, p_a_cos2, p_a_sin2 = decoder_cmdimg2(
+    age, dis, ell, p_a_cos2, p_a_sin2 = decoder_cmd(
         cmdimg_inp,                         #to be concatenated and flattened
         init_filter, 
         dense_iters, 
@@ -609,7 +619,7 @@ def network_slim2_new(subresolution, cmdresolution, nfilters, dp):
             "dis"       : dis,
             "ell"       : ell,
             "p_a_cos2"  : p_a_cos2, 
-            "p_a_sin2"  : p_a_sin2             
+            "p_a_sin2"  : p_a_sin2       
         }
     )
     return model
@@ -666,7 +676,7 @@ def network_slim2(subresolution, cmdresolution, nfilters, dp):
         dense_iters = int(np.sqrt(init_filter / 32))
         cmdimg_inp = [flat_flux]
 
-    age, dis, ell, p_a_cos2, p_a_sin2 = decoder_cmdimg2(
+    age, dis, ell, p_a_cos2, p_a_sin2 = decoder_cmdimg(
         cmdimg_inp,                         #to be concatenated and flattened
         init_filter, 
         dense_iters, 
@@ -730,7 +740,6 @@ class GRLScheduler(tf.keras.callbacks.Callback):
 
 
 def build_domain_adaptation_model(base_model, lambda_adv = 1.0, dp = 0.1, freeze = True):
-
 
     #flatten_layers = [l for l in base_model.layers if 'flatten' in l.name]
     #if len(flatten_layers) < 3:

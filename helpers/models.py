@@ -23,8 +23,7 @@ from keras.layers import (
     Layer, 
     Add, 
     Multiply, 
-    Resizing,
-    UnitNormalization)
+    Resizing)
 
 
 # =======================
@@ -357,8 +356,10 @@ def decoder_cmd(encoded, nfili, ndense): #WORK IN PROGRESS
     
     p_a_raw = Dense(2, activation = 'linear', name = 'p_a_raw')(x)
     p_a_norm = UnitNormalization(axis=-1, name = 'p_a_norm')(p_a_raw)
-    # then split for named outputs:
+    # Split then assign explicit output names so compile(metrics=...) keys match.
     p_a_cos2, p_a_sin2 = SplitCosSin(name='p_a_split')(p_a_norm)
+    p_a_cos2 = Activation('linear', name='p_a_cos2')(p_a_cos2)
+    p_a_sin2 = Activation('linear', name='p_a_sin2')(p_a_sin2)
 
     return age, dis, ell, p_a_cos2, p_a_sin2
 
@@ -699,12 +700,30 @@ def network_slim2(subresolution, cmdresolution, nfilters, dp):
 #### Other layers
 
 @keras.saving.register_keras_serializable()
-class SplitCosSin(keras.layers.Layer):
+class SplitCosSin(Layer):
     def call(self, x):
         return tf.split(x, num_or_size_splits=2, axis=-1)
 
     def get_config(self):
         return super().get_config()
+
+
+@keras.saving.register_keras_serializable()
+class UnitNormalization(Layer):
+    """Normalize input to unit norm along specified axis."""
+    def __init__(self, axis=-1, **kwargs):
+        super().__init__(**kwargs)
+        self.axis = axis
+
+    def call(self, x):
+        # Normalize to unit length
+        norm = tf.norm(x, axis=self.axis, keepdims=True)
+        return x / (norm + 1e-7)  # small epsilon to avoid division by zero
+
+    def get_config(self):
+        config = super().get_config()
+        config.update({'axis': self.axis})
+        return config
 
 
 #### Domain Adapation

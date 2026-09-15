@@ -25,6 +25,7 @@ class DataGenerator(Sequence):
                  xtra               = '2',
                  cstd               = 1,
                  mocca_force        = 0.0, #fraction of images per batch to be mocca
+                 dyn_weight         = True,
                  **kwargs):
         super().__init__(**kwargs)
 
@@ -41,6 +42,7 @@ class DataGenerator(Sequence):
         self.use_extinction = use_extinction        
         self.cstd           = cstd
         self.mocca_force    = mocca_force
+        self.dyn_weight    = dyn_weight
 
         (
             self.img_ids,       #images
@@ -56,7 +58,7 @@ class DataGenerator(Sequence):
 
         # validate mocca_force and build list of mocca image indices (those not starting with 'SIM_')
         if self.mocca_force:
-            assert 0.0 <= float(self.mocca_force) < 1.0, "mocca_force must be in [0.0, 1.0)"
+            assert 0.0 <= float(self.mocca_force) <= 1.0, "mocca_force must be in [0.0, 1.0]"
             mocca_samples   = ['SIM_' not in iid for iid in self.img_ids]
             self.mocca_ids  = self.img_indices0[mocca_samples]
             if len(self.mocca_ids) == 0:
@@ -157,7 +159,7 @@ class DataGenerator(Sequence):
         
         #mass
         self.mass   = self.maps[..., 3:4]
-        #print('Smoothing mass maps with:', (0,self.sigma,self.sigma,0))
+        
         self.mass   = np.log10(gaussian_filter(self.mass, sigma = (0,self.sigma,self.sigma,0)))   #Smooth the mass maps
         np.nan_to_num(self.mass, False, nan = -6, posinf= -6, neginf=-6)
 
@@ -234,10 +236,15 @@ class DataGenerator(Sequence):
             'p_a_sin2'   : self.p_a_sin2.astype(np.float32)
             }
 
-        if True: #TODO: Dont hardcode this | dont punish PA predictions if e~0
+        if self.dyn_weight: #dont punish PA predictions if e~0
             sample_weight = {}        
             for k in y_set:
-                weights = np.ones_like(y_set[k]).astype(np.float32)
+                # Keras mse on image tensors reduces channel axis first, so sample
+                # weights for map outputs must be [B, H, W] (not [B, H, W, C]).
+                if y_set[k].ndim == 4:
+                    weights = np.ones(y_set[k].shape[:-1], dtype=np.float32)
+                else:
+                    weights = np.ones_like(y_set[k], dtype=np.float32)
 
                 if 'p_a' in k:
                     pa_weights = weights.copy()
@@ -282,10 +289,6 @@ class DataGenerator(Sequence):
 
                 self.current_imgs_id[replace_imgs] = replace_with
 
-                #print('Mocca force set to', self.mocca_force)
-                #print('Images are:', self.img_ids[self.current_imgs_id])
-                #print(sum(['SIM_' not in simname for simname in self.img_ids[self.current_imgs_id]]), 'mocca images found out of', len(self.img_ids[self.current_imgs_id]))
-
         (self.maps, self.backs, self.info, 
          self.photf, self.photzpt, self.photbw, 
          self.extinction)  = load_data(
@@ -293,7 +296,7 @@ class DataGenerator(Sequence):
             self.back_ids[self.current_back_id],             
             self.subresolution)
         
-        #Augmentation: rotate images by 0,90,180,270 degrees                
+        #Augmentation: rotate images by 0,90,180,270 degrees
         if self.split == 'train':
             rot_maps = np.random.choice(4, self.maps.shape[0])
             for idx, rot in enumerate(rot_maps):
@@ -347,7 +350,6 @@ class DataGenerator(Sequence):
         #if self.cstd == 1:
             #self.cols_std       = (self.cols - np.mean(self.cols_stds[0])) / self.cols_stds[1]
 
-            
         if len(self.filters) == 3:
             for i,f in enumerate(self.filters):
                 if self.cmdresolution is not None:
@@ -393,7 +395,7 @@ class RealData: #Load real images, (un)standardise!
         xtra                = kwargs.get('xtra', '_slim')
         self.stds_maps      = np.loadtxt(os.path.join(path, f'standardisation/standardisation{xtra}.txt'))        
 
-        realGC_path = kwargs.get('GCpath', '/home2020/home/observatoire/marklund/pidoc/NewDataset/')
+        realGC_path         = kwargs.get('GCpath', '/home2020/home/observatoire/marklund/pidoc/NewDataset/')
 
         #Load images -- we could move this to path?
         images          = np.load(os.path.join(realGC_path,'GCs.npy'))
@@ -409,8 +411,7 @@ class RealData: #Load real images, (un)standardise!
         use_extinction = kwargs.get('use_extinction', False)
 
         if use_extinction:
-            A_lambdas = read_csv(os.path.join(realGC_path, 'MW_extinction_table.csv'))
-            #A_lambdas = read_csv('/home2020/home/observatoire/marklund/pidoc/NewDataset/Usher24_extinction_table.csv')            
+            A_lambdas = read_csv(os.path.join(realGC_path, 'MW_extinction_table.csv'))        
             selected_GCs = np.isin(self.myGCs['Name'], A_lambdas['Name'])
                         
             self.myGCs  = self.myGCs[selected_GCs].reset_index(drop=True)            
@@ -448,8 +449,7 @@ class RealData: #Load real images, (un)standardise!
             if isinstance(self.GC_cmd1, list) or isinstance(self.GC_cmd1, tuple):
                 self.GC_cmd1 = self.GC_cmd1[0]  #Only one CMD
                 
-        #self.extract_standardisation_real()        #...optuna
-        self.extract_standardisation_synthetic()    #...optuna2
+        self.extract_standardisation_synthetic()    
         self.standardise_data()                     #CMDs_std should be a list
                 
         if self.cmdresolution is not None:

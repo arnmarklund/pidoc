@@ -28,6 +28,5 @@ def predict(cfg: DictConfig):
     utils.model_setup(cfg)
     analysis.make_real_predictions(cfg)
 
-
 if __name__ == '__main__' :
     predict()

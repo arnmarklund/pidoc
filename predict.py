@@ -57,9 +57,7 @@ column_indices = {
 def predict(cfg: DictConfig):
 
     utils.model_setup(cfg)
-
-
-    #We should make a file with the paths, and the different global values, age, dis, mass etc. (maybe both predicted + truth)
+    
     outd = os.path.join(cfg.out_dir, cfg.out_mod)
     save = ''
 
@@ -83,9 +81,7 @@ def predict(cfg: DictConfig):
             Mtot_min    = 4     , Mtot_max  = 6,
             outd = outd
             ) 
-        
-        #histograms['p_a'] = (histograms['p_a'] + 180) % 180
-
+                
         #Pixel based and their total lum/mass
         if 'F336W' in filters:
             analysis.display_predicted_vs_true_flux(outd, histograms['F336W'], edges['F336W'], custom_cmap, save=save, filters = 'F336W')
@@ -114,7 +110,6 @@ def predict(cfg: DictConfig):
 
     
     #Make a mosaic using the analysis functions display_mosaic_prediction and load_predictions?
-    
     if cfg.save_predictions:
         
         if cfg.make_list:
@@ -130,39 +125,7 @@ def predict(cfg: DictConfig):
 
             print(saved_info, saved_info.dtype, saved_info.shape)
             
-            if False:
-                # Massive GC
-                mindices = np.where(saved_info[:,7] > 5.)[0]
-                if mindices.size:
-                    print('Masses', saved_info[mindices,7], saved_info[mindices,7].shape)
-
-                    indices += mindices.tolist()
-                    print(f'{mindices.size} mock images added in massive GCs category')
-                #Young GC
-                yindices = np.where(saved_info[:,0] < 2.)[0]
-                if yindices.size:
-                    
-                    indices += yindices.tolist()
-                    print(f'{yindices.size} mock images added in young GCs category')
-
-                #Old GC
-                oindices = np.where(saved_info[:,0] > 10.)[0]
-                if oindices.size:
-                    
-                    indices += oindices.tolist()
-                    print(f'{oindices.size} mock images added in old GCs category')
-
-                #Low background
-                lindices = np.where(saved_info[:,10] > 20.)[0]
-                if lindices.size:
-                    indices += lindices.tolist()
-                    print(f'{lindices.size} mock images added in low background category')
-                
-            
-                indices = np.unique(indices)
-            else:
-                print('Indices have been chosen manually')
-                indices = [39068, 49571, 17485, 10521] #416 : SIM_500k_A_R4_ff05/pred_6158, 341:47Tuc-w03-rh1/pred_542, 307:SIM_A_R4_ff05/pred_6408, 868:N2e6-rh1-w08/pred_107
+            indices = [42477, 49581, 49764, 49571] #Example indices
             
             seed = np.random.randint(0, 1000)
             print('Seed:', seed)
@@ -176,9 +139,7 @@ def predict(cfg: DictConfig):
                 use_extinction  = cfg.dset.use_extinction
                 )
 
-            for i,f in enumerate(filters):
-                
-                info[:,3,:] = (np.rad2deg(info[:,3,:])+180)%180
+            for i,f in enumerate(filters):                                
 
                 analysis.display_mosaic_prediction(
                         pathimage       =   outd,
@@ -194,7 +155,7 @@ def predict(cfg: DictConfig):
                         prediction_B    =   preds[...,i],
                         prediction_age  =   info[:,0,0],
                         prediction_dis  =   info[:,1,0],
-                        prediction_ell  =   info[:,2,0],
+                        prediction_ell  =   np.clip(info[:,2,0],0,1),
                         prediction_p_a  =   info[:,3,0],
                         #Uncertainties
                         uncertainty_M   =   None, #sigmas[:,-1],
@@ -216,9 +177,8 @@ def predict(cfg: DictConfig):
                         OOD             =   OOD
                         )
 
-
-
             if len(filters) == 3:
+                print('Angles:', info[:,3,1], info[:,3,0])
                 analysis.display_mosaic_prediction_rgb(
                         pathimage       =   outd,
                         L_testset       =   inputs[...,:3],
@@ -232,7 +192,7 @@ def predict(cfg: DictConfig):
                         prediction_B    =   preds[...,:3],
                         prediction_age  =   info[:,0,0],
                         prediction_dis  =   info[:,1,0],
-                        prediction_ell  =   info[:,2,0],
+                        prediction_ell  =   np.clip(info[:,2,0],0,1),
                         prediction_p_a  =   info[:,3,0],
                         uncertainty_M   = None,
                         uncertainty_B   = None,
@@ -245,7 +205,7 @@ def predict(cfg: DictConfig):
                         vmax            =   100,
                         vminL           =   22,
                         vmaxL           =   29,
-                        vminM           =   -0.5,
+                        vminM           =   -0.3,
                         vmaxM           =   2.0,
                         filters         =   filters,
                         plot_ellipse    =   True,
@@ -253,7 +213,6 @@ def predict(cfg: DictConfig):
                         factor          =   1.5,
                         OOD             =   OOD
                         )
-
 
 if __name__ == '__main__' :
     predict()

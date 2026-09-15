@@ -20,9 +20,7 @@ from keras.layers import (
     Flatten, 
     Dropout, 
     Dense, 
-    Layer, 
-    Add, 
-    Multiply, 
+    Layer,     
     Resizing)
 
 

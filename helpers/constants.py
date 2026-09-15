@@ -1,4 +1,5 @@
 #Constants
+import numpy as np
 
 #Vega ZP flux density (erg/s/cm2/Å)
 VEGA = {'F336W': 3.30879e-9, 
@@ -54,3 +55,19 @@ CMDbins = {
         'F336W-F814W' : (-2.0, 5.0, 22.0, 29.0),
         'F475W-F814W' : (-2.0, 2.0, 22.0, 29.0),
         }
+
+#Mag 31
+scaler1 = {
+        'bg': np.array([1.6074542e-14, 3.8608023e-14, 3.0609623e-14], dtype=np.float32),
+        'hi': np.array([8.9210521e-11, 4.3150769e-10, 3.8584846e-10], dtype=np.float32),
+        'w' : np.array([1.1 , 0.5 , 1.15]),
+        'g' : np.float64(1.0120856508503515),
+        'stretch': 2,
+        'gamma': 0.5}
+scaler2 = {
+        'bg': np.array([3.9810717e-13, 3.9810717e-13, 3.9810717e-13], dtype=np.float32),
+        'hi': np.array([1.9904117e-11, 5.3613846e-11, 4.4374067e-11], dtype=np.float32),
+        'w': np.array([1.1 , 0.5 , 1.15]),
+        'g': np.float64(0.8869925459037572),
+        'stretch': 2,
+        'gamma': 0.5}        

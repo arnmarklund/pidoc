@@ -7,7 +7,7 @@ import joblib
 
 import numpy as np
 
-from pandas import read_csv, DataFrame
+from pandas import DataFrame
 from astropy.table import Table
 from astropy.visualization import simple_norm
 import astropy
@@ -19,13 +19,6 @@ import tensorflow as tf
 import keras
 from keras.models import model_from_json
 
-from keras.layers import (
-    Input, Conv2D, BatchNormalization, Activation, Lambda,
-    MaxPooling2D, UpSampling2D, concatenate, Concatenate, Flatten,
-    Dense, GlobalAveragePooling2D, Resizing, SpatialDropout2D,
-    Dropout, LayerNormalization, MultiHeadAttention, Add)
-from keras.models import Model
-
 
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
@@ -34,9 +27,7 @@ import matplotlib.gridspec as gridspec
 from matplotlib.patches import Ellipse
 plt.style.use("/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/aas_style.mplstyle")
 
-
 from inspect import signature, isclass
-
 from tabulate import tabulate
 
 import time
@@ -44,36 +35,10 @@ import time
 from . import utils
 from . import eval as pidoc_eval
 from . import generator as gen
-from . import models as mod
 from .constants import *
 
 
-def simple_norm_compat(data, norm_type='asinh', power=1.0, vmin=None, vmax=None, **kwargs):
-    """Compatibility wrapper for astropy.visualization.simple_norm across versions.
-
-    Astropy <= 6.0 expects min_cut/max_cut while newer versions also accept vmin/vmax.
-    """
-    params = signature(simple_norm).parameters
-    call_kwargs = dict(kwargs)
-
-    if 'power' in params:
-        call_kwargs['power'] = power
-
-    if vmin is not None:
-        if 'vmin' in params:
-            call_kwargs['vmin'] = vmin
-        elif 'min_cut' in params:
-            call_kwargs['min_cut'] = vmin
-
-    if vmax is not None:
-        if 'vmax' in params:
-            call_kwargs['vmax'] = vmax
-        elif 'max_cut' in params:
-            call_kwargs['max_cut'] = vmax
-
-    return simple_norm(data, norm_type, **call_kwargs)
-
-def load_model(cfg, weights = False):
+def load_model(cfg):
 
     # Initialize the paralell GPU strategy
     strategy = tf.distribute.MirroredStrategy()
@@ -82,46 +47,14 @@ def load_model(cfg, weights = False):
     custom_objects = {}
 
     with strategy.scope():
-        if weights:
-            for l in cfg.optim.loss_fn:
-                loss_fn = getattr(pidoc_eval, l)
-                
-                if isclass(loss_fn):
-                    
-                    if "weight" in signature(loss_fn.__init__).parameters: 
-                        print('weight:', cfg.optim.loss_weight)
-                        loss_fn = loss_fn(weight=cfg.optim.loss_weight)
-                    else:
-                        loss_fn = loss_fn()
-                                
-                custom_objects[l] = loss_fn
-
-            for m in cfg.optim.metrics:
-                
-                metric_fn = getattr(pidoc_eval, m)
-
-                if isclass(metric_fn):
-                    metric_fn = metric_fn()
-
-                custom_objects[m] = metric_fn
-
-            json_file       = open(os.path.join(model_path, 'model.json'), 'r')
-            loaded_model    = json_file.read()
-            json_file.close()
-            model           = model_from_json(loaded_model, custom_objects=custom_objects)
-            model.load_weights(os.path.join(model_path, f'{cfg.model_version}.weights.h5'))
-
-         #TODO: Ugly fix because the loss_fn inside total_mass_loss is not serialisable.
-         #Need to make it into a class-based loss!!!!
-
-        else:                        
-            model = keras.models.load_model(
-                os.path.join(
-                cfg.out_dir, 
-                cfg.out_mod,
-                f"{cfg.model_version}-model.keras"),
-                custom_objects = custom_objects
-                )
+            
+        model = keras.models.load_model(
+            os.path.join(
+            cfg.out_dir, 
+            cfg.out_mod,
+            f"{cfg.model_version}-model.keras"),
+            custom_objects = custom_objects
+            )
             
     print('Loaded model: ', os.path.join(
         cfg.out_dir, 
@@ -130,11 +63,11 @@ def load_model(cfg, weights = False):
 
     return model, ngpus
 
-def make_predictions(cfg, weights = False, make_list = True, make_figs = True, **kwargs):
+def make_predictions(cfg, make_list = True, make_figs = True, **kwargs):
 
     filters = [f.upper() for f in cfg.dset.filters]
 
-    model, ngpus = load_model(cfg, weights)
+    model, ngpus = load_model(cfg)
 
     if cfg.dset.mc_dropouts > 1:
         mc_factor = cfg.dset.mc_factor
@@ -178,7 +111,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                 'Path age dis ell p_a mF336W m475W m814W mass ' +    # Ground truths
                 'bF336W bF475W bF814W ' +                            # Backgrounds
                 'p_age s_age p_dis s_dis p_ell s_ell p_p_a s_p_a ' + # Predictions
-                'p_mF336W s_mF336W p_m475W s_mF475W p_m814W s_mF814W p_mass s_mass OOD'    
+                'p_mF336W s_mF336W p_m475W s_mF475W p_m814W s_mF814W p_mass s_mass D_M'    
                 )
             for layer in model.layers:
                 if isinstance(layer, tf.keras.layers.BatchNormalization):
@@ -233,7 +166,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
 
     for i in range(len(generator)):
         print(f'Batch {i+1}/{int(np.ceil(Nimgs/batch_size))}')
-        X,y = generator[i]
+        X, y, *_ = generator[i]
         
         y['p_a'] = 0.5 * np.arctan2(y['p_a_sin2'], y['p_a_cos2'])
 
@@ -304,31 +237,24 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
             #Position angles
             cos2_samples = samples['p_a_cos2'].squeeze(-1)  # (n_mc, batch_size)
             sin2_samples = samples['p_a_sin2'].squeeze(-1)  # (n_mc, batch_size)
-            print(cos2_samples.shape, samples['p_a_cos2'].shape)
+            
             theta_samples = 0.5 * np.arctan2(sin2_samples, cos2_samples)  # (n_mc, batch_size)
-            print('we want', predictions["ell"].shape, )
+            
             # Circular uncertainty
             x_theta = np.cos(theta_samples)
-            y_theta = np.sin(theta_samples)
-            print(x_theta.shape, y_theta.shape)
-            mean_x = np.mean(x_theta, axis=0)
-            mean_y = np.mean(y_theta, axis=0)
-            R = np.sqrt(mean_x**2 + mean_y**2)
-            print(R.shape)
+            y_theta = np.sin(theta_samples)            
+            mean_x  = np.mean(x_theta, axis=0)
+            mean_y  = np.mean(y_theta, axis=0)
+            R       = np.sqrt(mean_x**2 + mean_y**2)            
+
             circular_std = np.sqrt(-2.0 * np.log(np.clip(R, 1e-8, 1.0)))
 
             # Mean angle from mean predictions
-            #p_a_cos2_mean = mean_preds["p_a_cos2"].squeeze(-1)
-            #p_a_sin2_mean = mean_preds["p_a_sin2"].squeeze(-1)
-            #p_a = 0.5 * np.arctan2(p_a_sin2_mean, p_a_cos2_mean)
             p_a = np.mean(theta_samples, axis = 0)
 
-
-            predictions["p_a"] = p_a
-            uncertainties["p_a"] = circular_std
-
-            print('Check this:', p_a.shape, circular_std.shape)
-
+            predictions["p_a"]      = p_a
+            uncertainties["p_a"]    = circular_std
+            
         #Save the specific input GC and background used for predictions
         img_ids  = generator.img_ids[generator.current_imgs_id]
         back_ids = generator.back_ids[generator.current_back_id]
@@ -342,12 +268,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                 pred_file = os.path.join(fil, xxx)
                 pred_ids.append(pred_file)
 
-        print('y', type(y))
-        if not i and False:
-            for key, val in predictions.items():
-                print(key, val.shape, val.min(), val.mean(), val.max())
-                print('Truth:', key, y[key].shape, y[key].min(), y[key].mean(), y[key].max())        
-        
+            
         if save_predictions:
 
             #Calculate the magnitude of the GC
@@ -379,7 +300,6 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                 tot_flux_img_uncert = np.sqrt(np.sum(flux_img_uncert**2, axis=(1,2)))                
                 total_mag_uncert = (2.5 / np.log(10)) * (tot_flux_img_uncert / flux_tot)                
 
-
             mass_tot = np.log10(np.sum(10**predictions["mass"], axis=(1,2,3)))
 
             if uncertainties is not None:
@@ -394,7 +314,6 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                 Ntot = len(pred_ids)
                 if uncertainties is not None:
 
-                    
                     if len(filters) == 3:
                         F336WT =    mags_tot[...,0].astype(str)
                         F336WS =    total_mag_uncert[:,0].astype(str)
@@ -458,9 +377,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                         BkF336W =   back_mags[...,0].astype(str)
                         BkF475W =   back_mags[...,1].astype(str)
                         BkF814W =   np.zeros(Ntot).astype(str)
-
-                    print('and here', pred_ids, len(pred_ids), GCF336W.shape, )
-
+                    
                     full_data = np.vstack((
                         pred_ids,
                         generator.age.astype(str),
@@ -470,7 +387,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                         GCF336W,
                         GCF475W,
                         GCF814W,
-                        GCmass.astype(str),         #8
+                        GCmass.astype(str),         #index 8
                         #Backgrounds
                         BkF336W,
                         BkF475W,
@@ -492,7 +409,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                         F814WS,
                         mass_tot.astype(str),
                         tot_logmass_img_uncert.astype(str),
-                        np.int64(is_ood).astype(str)
+                        md.astype(str) if is_ood is not None else (np.zeros(len(BkF336W))-1.).astype(str)
                         )).T
                 else:
 
@@ -548,8 +465,6 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                         BkF475W =   back_mags[...,1].astype(str)
                         BkF814W =   np.zeros(Ntot).astype(str)
 
-
-
                     full_data = np.vstack((
                         pred_ids,
                         generator.age.astype(str),
@@ -573,6 +488,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                         F475WT,                        
                         F814WT,                        
                         mass_tot.astype(str),
+                        md.astype(str) if is_ood is not None else (np.zeros(len(BkF336W))-1.).astype(str)
                         )).T
 
                 if not i:
@@ -595,9 +511,8 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
 
                     f.attrs["mock_image"] = str(imgs)
                     f.attrs["background"] = str(back_ids[j])
-
-                    #print('Check:', type(is_ood), is_ood[j], type(is_ood[j]), int(is_ood[j]))
-                    f.attrs["ood_flags"]  = int(is_ood[j]) if is_ood is not None else None
+                    
+                    f.attrs["ood_flags"]  = int(is_ood[j]) if is_ood is not None else -1
 
                     for key in ['age', 'dis', 'ell', 'p_a']:
                         f.attrs[key] = predictions[key][j]
@@ -609,12 +524,8 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                         if uncertainties is not None:                                                        
                             f.create_dataset('sigma_'+key, data=uncertainties[key][j], compression="gzip")
                             f.attrs['sigma_'+key] = image_scalar_sigma[key]
-
-                #pred_ids.append(pred_file) #this thing needs to be before...
-
-        #Optional: Writes a txt file with the paths to the predictions, including 
-
-        if make_figs: #TODO: Same 2dhists/figures as for 'counts' but with mean uncertainty as the colour?
+                
+        if make_figs:
             
             Nbins   = kwargs.get('Nbins', 20)
             
@@ -627,7 +538,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
             bins = np.linspace(fmin, fmax, Nbins)                                                        
             
             if 'F336W' in filters:
-                #F336W            
+                
                 F336W_hist, (f336wx_edge, f336wy_edge) = updating_2dhist(
                     flux_truth[...,0],
                     predictions['flux'][...,0],
@@ -637,7 +548,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
             
             if 'F475W' in filters:
                 F475Wid = 1 if 'F336W' in filters else 0
-                #F475W            
+
                 F475W_hist, (f475wx_edge, f475wy_edge) = updating_2dhist(
                     flux_truth[...,F475Wid],
                     predictions['flux'][...,F475Wid],
@@ -645,11 +556,10 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                     hist = F475W_hist
                 )
             if 'F814W' in filters:
-                
+
                 F475Wid = 1 if 'F336W' in filters else 0
                 F814Wid = F475Wid + 1 if 'F475W' in filters else 1
 
-                #F814W            
                 F814W_hist, (f814wx_edge, f814wy_edge) = updating_2dhist(
                     flux_truth[...,F814Wid],
                     predictions['flux'][...,F814Wid],
@@ -684,7 +594,6 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
                 bins = bins,
                 hist = age_hist
             )
-
 
             #Dis
             dmin    = kwargs.get('dis_min', 650)
@@ -729,10 +638,8 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
             )
 
             #Luminosity total - log10
-
             Ltmin = kwargs.get('Ltot_min', 3)
             Ltmax = kwargs.get('Ltot_max', 7)
-
 
             if 'F336W' in filters:
                 #F336W
@@ -909,7 +816,7 @@ def make_predictions(cfg, weights = False, make_list = True, make_figs = True, *
 
 def make_real_predictions(cfg, **kwargs):
 
-    model, ngpus = load_model(cfg, False)
+    model, ngpus = load_model(cfg)
 
     cfg_dset = cfg.dset
 
@@ -978,7 +885,6 @@ def make_real_predictions(cfg, **kwargs):
             if isinstance(layer, tf.keras.layers.BatchNormalization):
                 layer.trainable = False
 
-
         def batch_tuple(inputs, batch_size):
             N = inputs[0].shape[0]
             for i in range(0, N, batch_size):
@@ -1000,7 +906,7 @@ def make_real_predictions(cfg, **kwargs):
         batch_size = int(cfg.dset.batch_size/mc_factor)
         
         batches = batch_tuple(inputs, batch_size) 
-        for X in batches: #TODO: Implement this batcher in the generator instead?
+        for X in batches:
             
             mean_preds, std_preds, samples = pidoc_eval.mc_dropout_predict_stream2(
                 model, 
@@ -1036,9 +942,7 @@ def make_real_predictions(cfg, **kwargs):
 
             predictions["ell"].append(mean_preds["ell"])
             uncertainties["ell"].append(std_preds["ell"])
-
-
-            #TODO: CHange mean to be the mean of p_a and not the result of the mean of sin and cos
+            
             cos2_samples = samples['p_a_cos2'].squeeze(-1)  # (n_mc, batch_size)
             sin2_samples = samples['p_a_sin2'].squeeze(-1)  # (n_mc, batch_size)
             
@@ -1055,10 +959,6 @@ def make_real_predictions(cfg, **kwargs):
             circular_std = np.sqrt(-2.0 * np.log(np.clip(R, 1e-8, 1.0)))
 
             # Mean angle from mean predictions
-            
-            #p_a_cos2_mean = mean_preds["p_a_cos2"]#.squeeze(-1)
-            #p_a_sin2_mean = mean_preds["p_a_sin2"]#.squeeze(-1)
-            #p_a = 0.5 * np.arctan2(p_a_sin2_mean, p_a_cos2_mean)
             p_a = np.mean(theta_samples, axis = 0)
 
             predictions["p_a"].append(p_a)
@@ -1146,7 +1046,6 @@ def make_real_predictions(cfg, **kwargs):
         
         uncertainties['mass'] = uncertainties['mass'] * real_data.mass_stds[1] 
         
-
         pred_mags = predictions["flux"].copy()
         flux_img = utils.mags2ergs(pred_mags, real_data.photzpts[-1, None, None, -1])
         del pred_mags
@@ -1176,7 +1075,6 @@ def make_real_predictions(cfg, **kwargs):
             m_F336W = mags_tot[:,0]
             s_F336W = total_mag_uncert[:,0]
 
-
         if 'F475W' in filters:
             sigma_LF475W_pix = 0.4 * np.log(10) * LF475W_img * sF475W_mag[...,0]
             sigma_LF475W_mag = np.sqrt(np.sum(sigma_LF475W_pix**2, axis=(1,2)))
@@ -1187,7 +1085,6 @@ def make_real_predictions(cfg, **kwargs):
             F475Wid = 1 if 'F336W' in filters else 0
             m_F475W = mags_tot[:,F475Wid]
             s_F475W = total_mag_uncert[:,F475Wid]
-        
         
         if 'F814W' in filters:
             sigma_LF814W_pix = 0.4 * np.log(10) * LF814W_img * sF814W_mag[...,0]
@@ -1201,7 +1098,7 @@ def make_real_predictions(cfg, **kwargs):
             m_F814W = mags_tot[:,F814Wid]
             s_F814W = total_mag_uncert[:,F814Wid]
 
-    out = 'data/predictions/M31/'
+    out = cfg.dset.GC_out_dir
     os.makedirs(out, exist_ok = True)
     
     #GC_predictions
@@ -1250,11 +1147,11 @@ def make_real_predictions(cfg, **kwargs):
             'Ell_sigma'     : uncertainties['ell'],
             'P_a'           : predictions['p_a'],
             'P_a_sigma'     : uncertainties['p_a'],
-            'OOD'           : np.int64(is_ood) if run_ood else np.full(Nimgs, -1)
+            'OOD'           : np.int64(is_ood) if run_ood else np.full(Nimgs, -1),
+            'Mahalanobis'   : md if run_ood else np.full(Nimgs, -1)
             }
 
     else:
-
         GC_pred = {
             'Name'      : myGCs['Name'].value,
             'Ra'        : myGCs['Ra'].value,
@@ -1267,7 +1164,8 @@ def make_real_predictions(cfg, **kwargs):
             'Dis'       : predictions['dis'],
             'Ell'       : predictions['ell'],
             'P_a'       : predictions['p_a'],
-            'OOD'       : np.int64(is_ood) if run_ood else np.full(Nimgs, -1)
+            'OOD'       : np.int64(is_ood) if run_ood else np.full(Nimgs, -1),
+            'Mahalanobis'   : md if run_ood else np.full(Nimgs, -1)
             }        
 
     df_pred = DataFrame(GC_pred)
@@ -1342,7 +1240,7 @@ def display_mosaic_prediction(
     #select randomly 4 maps for which you will plot the predictions
     n = 4
     maps_tot=np.shape(M_testset)[0]
-    print(M_testset.shape, maps_tot)
+    
     if maps_tot == n:
         start_maps = np.arange(n)
     else:
@@ -1371,7 +1269,7 @@ def display_mosaic_prediction(
         a_pred = prediction_age[start_maps[j]]
         d_pred = prediction_dis[start_maps[j]]
         e_pred = prediction_ell[start_maps[j]]
-        p_pred = prediction_p_a[start_maps[j]]
+        p_pred = prediction_p_a[start_maps[j]]        
 
         M_sigma = uncertainty_M[start_maps[j]] if uncertainty_M is not None else None
         B_sigma = uncertainty_B[start_maps[j]] if uncertainty_B is not None else None
@@ -1379,8 +1277,6 @@ def display_mosaic_prediction(
         d_sigma = uncertainty_dis[start_maps[j]] if  uncertainty_dis is not None else None
         e_sigma = uncertainty_ell[start_maps[j]] if  uncertainty_ell is not None else None
         p_sigma = uncertainty_p_a[start_maps[j]] if  uncertainty_p_a is not None else None
-
-
 
         #plot the 4 selected luminosity maps
         im1a = ax[0,j].imshow(L_test, origin = 'lower', extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL)
@@ -1427,7 +1323,7 @@ def display_mosaic_prediction(
 
         if ell_testset is not None and p_a_testset is not None:
             
-            angle = np.degrees(p_test)
+            angle = (np.degrees(p_test)+180)%180
 
             if plot_ellipse:
                 max_idx     = np.argmax(M_test)
@@ -1472,12 +1368,12 @@ def display_mosaic_prediction(
                             
             t = ax[1,j].text(-5.5,-4.25,'e = {:.2f}'.format(e_test), ell_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
-            t = ax[1,j].text(5.5,-4.25,r'$\theta$'+' = {:.1f} deg'.format(angle+90), p_a_font, ha='right')
+            t = ax[1,j].text(5.5,-4.25,r'$P.A.$'+' = {:.1f} deg'.format(angle), p_a_font, ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
 
             t = ax3[3,j].text(-5.5,-5.5,'e = {:.2f}'.format(e_test), ell_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
-            t = ax3[3,j].text(5.5,-5.5,r'$\theta$'+' = {:.1f} deg'.format(angle+90), p_a_font, ha='right')
+            t = ax3[3,j].text(5.5,-5.5,r'$P.A.$'+' = {:.1f} deg'.format(angle), p_a_font, ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
 
 
@@ -1512,7 +1408,6 @@ def display_mosaic_prediction(
 
             t = ax3[1,j].text(-5.5,-4.25,lums_string, mass_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))        
-
 
         if age_testset is not None:
             t = ax2[1,j].text(5.5,-5.5,'A = {:.1f} Gyr'.format(a_test),age_font,ha='right')
@@ -1561,10 +1456,9 @@ def display_mosaic_prediction(
                     va='center'
                 )
 
-
             t = ax2[1,j].text(-5.5,-4.25,'e = {:.2f}'.format(e_test), ell_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
-            t = ax2[1,j].text(5.5,-4.25,r'$\theta$'+' = {:.1f} deg'.format(angle+90), p_a_font, ha='right')
+            t = ax2[1,j].text(5.5,-4.25,r'$P.A.$'+' = {:.1f} deg'.format(angle), p_a_font, ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
 
         ax2[1,0].text(0,5,'True cluster',title_font, ha='center')    
@@ -1623,7 +1517,7 @@ def display_mosaic_prediction(
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))     
         
         if prediction_ell is not None and prediction_p_a is not None:            
-            angle = np.degrees(p_pred)
+            angle = (np.degrees(p_pred)+180)%180            
             angle_sigma = np.degrees(p_sigma) if p_sigma is not None else None
             
             e_pred = max(0, e_pred)
@@ -1676,9 +1570,9 @@ def display_mosaic_prediction(
                 ell_string = 'e = {:.2f}'.format(e_pred)
             
             if p_sigma is not None:
-                p_a_string = r'$\theta$'+' = {:.1f} ± {:.1f} deg'.format(angle+90, angle_sigma)
+                p_a_string = r'$P.A.$'+' = {:.1f} ± {:.1f} deg'.format(angle, angle_sigma)
             else:
-                p_a_string = r'$\theta$'+' = {:.1f} deg'.format(angle+90)
+                p_a_string = r'$P.A.$'+' = {:.1f} deg'.format(angle)
             
             t = ax[2,j].text(-5.5,-4.25, ell_string, ell_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
@@ -1723,10 +1617,10 @@ def display_mosaic_prediction(
             ax[2,j].set_xticklabels([-5,0,5])
 
         im2c = ax2[2,j].imshow(B_pred, origin = 'lower', extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL)
-        ax2[2,0].text(0,5,'Predicted Cluster',title_font, ha='center')
+        ax2[2,0].text(0,5,'Predicted GC',title_font, ha='center')
         
         im3c = ax3[2,j].imshow(B_pred, origin = 'lower', extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL)
-        ax3[2,0].text(-5,5,'Predicted Cluster',title_font, ha='left')
+        ax3[2,0].text(-5,5,'Predicted GC',title_font, ha='left')
         
         if prediction_ell is not None and prediction_p_a is not None:              
             
@@ -1927,8 +1821,8 @@ def display_mosaic_prediction_rgb(
         uncertainty_ell = None,
         uncertainty_p_a = None,
         seed            = 0,
-        vminM           =-1.5,
-        vmaxM           =0.75,        
+        vminM           = -0.1,
+        vmaxM           = 2.0,        
         plot_ellipse    = True,
         start_maps      = [120,  87,  50, 174],
         **kwargs):
@@ -1978,19 +1872,9 @@ def display_mosaic_prediction_rgb(
     print('Shape', L_testset.shape, B_testset.shape)
 
 
-    all_rgb_imgs = []
-    for rgb in L_testset:
-        all_rgb_imgs.append(-rgb)
-    #for rgb in B_testset[start_maps]:
-    #    all_rgb_imgs.append(-rgb)
-    #for rgb in prediction_B[start_maps]:
-    #    all_rgb_imgs.append(-rgb)
-
-    
-
-    RGB_inpt = -L_testset.copy()
-    RGB_test = -B_testset[start_maps].copy()
-    RGB_pred = -prediction_B[start_maps].copy()
+    RGB_inpt = 10**(-0.4*L_testset.copy())
+    RGB_test = 10**(-0.4*B_testset[start_maps].copy())
+    RGB_pred = 10**(-0.4*prediction_B[start_maps].copy())
 
 
     print('Start-maps:', start_maps)
@@ -1999,9 +1883,6 @@ def display_mosaic_prediction_rgb(
     map_label = ['a','b','c','d']
     
     for j in range(n):
-
-        scaler1 = fit_rgb_scaler([RGB_inpt[j]], 25, 99.9, 2, 1.1)
-        scaler2 = fit_rgb_scaler([RGB_inpt[j], RGB_test[j], RGB_pred[j]], 50, 99, 2, 1.1)
 
         #L_test = L_testset[start_maps[j]]
         #B_test = B_testset[start_maps[j]]
@@ -2042,24 +1923,24 @@ def display_mosaic_prediction_rgb(
 
 
         #plot the 4 selected luminosity maps        
-        im1 = ax[0,j].imshow(L_test,extent = [-6,6,-6,6], origin = 'lower')        
+        im1 = ax[0,j].imshow(L_test,extent = [-6,6,-6,6], origin = 'lower', rasterized = True)
         t = ax[0,0].text(-5,5,'Input observation',title_font, ha='left')
         t.set_bbox(dict(facecolor = 'black', alpha = 0.25,edgecolor = 'none'))
 
-        im2 = ax[1,j].imshow(B_test_rgb, extent = extent, origin = 'lower')                
+        im2 = ax[1,j].imshow(B_test_rgb, extent = extent, origin = 'lower', rasterized = True)
         t = ax[1,0].text(-5,5,'True GC',title_font, ha='left')
         t.set_bbox(dict(facecolor = 'black', alpha = 0.25,edgecolor = 'none'))
 
-        im3 = ax[2,j].imshow(B_pred, extent = extent, origin = 'lower')                
+        im3 = ax[2,j].imshow(B_pred, extent = extent, origin = 'lower', rasterized = True)
         t = ax[2,0].text(-5,5,'Predicted GC',title_font, ha='left')
         t.set_bbox(dict(facecolor = 'black', alpha = 0.25,edgecolor = 'none'))
 
-        im4 = ax[3,j].imshow(M_test, extent=extent,cmap = 'gist_heat', vmin = vminM, vmax = vmaxM, origin = 'lower')
-        t = ax[3,0].text(-5,5,'True Mass map',title_font, ha='left')
+        im4 = ax[3,j].imshow(M_test, extent=extent,cmap = 'gist_heat', vmin = vminM, vmax = vmaxM, origin = 'lower', rasterized = True)
+        t = ax[3,0].text(-5,5,'True mass map',title_font, ha='left')
         #t.set_bbox(dict(facecolor = 'black', alpha = 0.25,edgecolor = 'none'))
 
         #plot the 4 corresponding predicted mass maps from pi-DOC + labels with their predicted distance and age values
-        im5 = ax[4,j].imshow(M_pred,extent=extent,cmap = 'gist_heat',vmin = vminM,vmax = vmaxM, origin = 'lower')
+        im5 = ax[4,j].imshow(M_pred,extent=extent,cmap = 'gist_heat',vmin = vminM,vmax = vmaxM, origin = 'lower', rasterized = True)
         t = ax[4,0].text(-5,5,'Predicted mass map',title_font, ha='left')
         #t.set_bbox(dict(facecolor = 'black', alpha = 0.25,edgecolor = 'none'))
 
@@ -2067,9 +1948,10 @@ def display_mosaic_prediction_rgb(
         if OOD is not None:
             if OOD[start_maps[j]]:
                 ax[0,j].text(5,5,'OOD',title_font, ha='right')
-                #ax[2,j].text(5,5,'OOD',title_font, ha='right')                                                                
-        t = ax[0,j].text(-5,-5.5,'({})'.format(map_label[j]),map_label_font)
-        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))                
+                #ax[2,j].text(5,5,'OOD',title_font, ha='right')                
+                #                                                 
+        t = ax[0,j].text(-5.5,-5.5,'({})'.format(map_label[j]),map_label_font)
+        #t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))                
         
         if dis_testset is not None:
                                             
@@ -2092,7 +1974,7 @@ def display_mosaic_prediction_rgb(
                         
             age_string = 'A = {:.1f} Gyr'.format(a_test)
             
-            t = ax[2,j].text(5.5,-5.5,age_string,age_font,ha='right')
+            t = ax[1,j].text(5.5,-5.5,age_string,age_font,ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
 
         if prediction_age is not None:
@@ -2102,12 +1984,12 @@ def display_mosaic_prediction_rgb(
             else:
                 age_string = 'A = {:.1f} Gyr'.format(a_pred)
             
-            t = ax[1,j].text(5.5,-5.5,age_string,age_font,ha='right')
+            t = ax[2,j].text(5.5,-5.5,age_string,age_font,ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))            
 
         if ell_testset is not None and p_a_testset is not None: #Testset half-mass radius
             
-            angle = np.degrees(p_test)
+            angle = (np.degrees(p_test)+180)%180
                         
             if plot_ellipse:
                 max_idx     = np.argmax(M_test)
@@ -2135,14 +2017,15 @@ def display_mosaic_prediction_rgb(
                 )
 
             ell_string = 'e = {:.2f}'.format(e_test)
-            p_a_string = r'$\theta$'+' = {:.1f} deg'.format(angle+90)
+            p_a_string = r'$P.A.$'+' = {:.1f} deg'.format(angle)
             
             t = ax[3,j].text(-5.5,-5.5, ell_string, ell_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+            #if e_test != 0:
             t = ax[3,j].text(5.5,-5.5, p_a_string, p_a_font,ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
 
-            mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_test).sum()):.1f}'
+            mass_string = rf'$\log M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_test).sum()):.1f}'
         
         t = ax[3,j].text(-5.5,-4.25, mass_string, mass_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
@@ -2157,11 +2040,11 @@ def display_mosaic_prediction_rgb(
 
         if prediction_ell is not None and prediction_p_a is not None: #Predicted half-mass radius    
             
-            angle = np.degrees(p_pred)
+            angle = (np.degrees(p_pred)+180)%180
             angle_sigma = np.degrees(p_sigma) if p_sigma is not None else None
             
             if plot_ellipse:
-                max_idx     = np.argmax(M_pred)
+                max_idx     = np.argmax(M_test) #M_pred
                 center_of_GC = np.unravel_index(max_idx, M_pred.shape)[::-1]
                                 
                 if radius:
@@ -2192,19 +2075,20 @@ def display_mosaic_prediction_rgb(
                 ell_string = 'e = {:.2f}'.format(e_pred)
             
             if p_sigma is not None:
-                p_a_string = r'$\theta$'+' = {:.1f} ± {:.1f} deg'.format(angle+90, angle_sigma)
+                p_a_string = r'$P.A.$'+' = {:.1f} ± {:.1f} deg'.format(angle, angle_sigma)
             else:
-                p_a_string = r'$\theta$'+' = {:.1f} deg'.format(angle+90)
+                p_a_string = r'$P.A.$'+' = {:.1f} deg'.format(angle)
             
             t = ax[4,j].text(-5.5,-5.5, ell_string, ell_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+
             t = ax[4,j].text(5.5,-5.5, p_a_string, p_a_font,ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
 
             if M_sigma is not None:
-                mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f} ± {M_sigma:.2f}'
+                mass_string = rf'$\log M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f} ± {M_sigma:.2f}'
             else:
-                mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f}'
+                mass_string = rf'$\log M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f}'
         
         t = ax[4,j].text(-5.5,-4.25, mass_string, mass_font)
         t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
@@ -2224,14 +2108,14 @@ def display_mosaic_prediction_rgb(
             #Ltot /= (i+1)
             Ltot += utils.m2L(B_test[...,1], d_test, 'F475W')
             
-            lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f}'
+            lums_string = rf'$\log L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f}'
 
             t = ax[1,j].text(-5.5,-4.25,lums_string, mass_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
 
         if ell_testset is not None and p_a_testset is not None: #True half-light radius
 
-            angle = np.degrees(p_test)
+            angle = (np.degrees(p_test)+180)%180
             if plot_ellipse:
                 max_idx     = np.argmax(M_test)
                 center_of_GC = np.unravel_index(max_idx, M_test.shape)[::-1]
@@ -2263,7 +2147,7 @@ def display_mosaic_prediction_rgb(
             theta_rad = np.deg2rad((r_Lhalf/2*0.04) / 3600.)  
             R_pc = d_test*1000 * theta_rad
 
-            t = ax[1,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t = ax[1,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{l,50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
         
 
@@ -2274,18 +2158,18 @@ def display_mosaic_prediction_rgb(
             #Ltot /= (i+1)
             Ltot += utils.m2L(L_pred[...,1], d_pred, 'F475W')
             if B_sigma is not None:
-                lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f} ± {B_sigma:.2f}'
+                lums_string = rf'$\log L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f} ± {B_sigma:.2f}'
             else:
-                lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f}'
+                lums_string = rf'$\log L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f}'
 
             t = ax[2,j].text(-5.5,-4.25,lums_string, mass_font)
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
 
         if prediction_ell is not None and prediction_p_a is not None: #Predicted half-light radius
 
-            angle = np.degrees(p_pred)
+            angle = (np.degrees(p_pred)+180)%180
             if plot_ellipse:
-                max_idx     = np.argmax(M_pred)
+                max_idx     = np.argmax(M_test) #M_pred
                 center_of_GC = np.unravel_index(max_idx, M_pred.shape)[::-1]
                 
 
@@ -2315,7 +2199,7 @@ def display_mosaic_prediction_rgb(
             theta_rad = np.deg2rad((r_Lhalf/2*0.04) / 3600.)  
             R_pc = d_pred*1000 * theta_rad
 
-            t = ax[2,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t = ax[2,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{l,50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
             t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
 
 
@@ -2348,10 +2232,11 @@ def display_mosaic_prediction_rgb(
             color='white'
         )
         
-    shared_colorbar(fig, im4, ax[3:,-1], label = r'$log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'], width = 0.015, pad = 0.01)    
+    shared_colorbar(fig, im4, ax[3:,-1], label = r'$\log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'], width = 0.015, pad = 0.01)    
     fig.subplots_adjust(wspace = 0, hspace = 0)
     #fig2.suptitle(f'Top: {filters} magnitude maps \n Middle: true cluster, distance and age \n Bottom: predicted cluster, distance and age',size = label_font['size'])
-    savedpath = os.path.join(pathimage,'Mosaics','mosaic_predictions_maps_mass_cluster_{}-{}-{}-{}-rgb.png'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]))
+    savedpath = os.path.join(pathimage,'Mosaics','mosaic_predictions_maps_mass_cluster_{}-{}-{}-{}-rgb.pdf'.format(start_maps[0],start_maps[1],start_maps[2],start_maps[3]))
+    os.makedirs(os.path.join(pathimage,'Mosaics'), exist_ok=True)
     fig.savefig(savedpath, dpi=600, bbox_inches = 'tight')
     
     return fig

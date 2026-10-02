@@ -3,7 +3,7 @@
 This repository implements the procedure for training the neural networks models described in [this paper](https://arxiv.org/abs/2103.05649).
 
 
-![Schematic overview of π-DOC](docs/Architecture.pdf)
+![Schematic overview of π-DOC](docs/Architecture.png)
 
 
 

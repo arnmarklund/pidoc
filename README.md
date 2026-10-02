@@ -3,6 +3,10 @@
 This repository implements the procedure for training the neural networks models described in [this paper](https://arxiv.org/abs/2103.05649).
 
 
+![Schematic overview of π-DOC](docs/Architecture.pdf)
+
+
+
 ### Setup
 
 Clone this repo, create and activate a virtual environment (tested with Python 3.9-3.12), and install the required packages:
@@ -28,7 +32,7 @@ python train_pidoc.py
 
 Or check the default provided slurm scripts in `jobs/`
 
-You can choose a configuration file (as a .yaml file in the `conf/` folder), such as `"ced"`. You can either change a parameter value in the file, or build a new config file, as you please.
+You can choose a configuration file (as a .yaml file in the `conf/` folder), such as `"CED"`. You can either change a parameter value in the file, or build a new config file, as you please.
 
 
 ### Evaluation and analysis

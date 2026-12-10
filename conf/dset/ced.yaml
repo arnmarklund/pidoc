@@ -1,7 +1,7 @@
     
 
-data_dir      : data/inputs/
-GC_dir        : data/PHAT+PHAST/
+data_dir      : /home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/data/inputs/
+GC_dir        : /home2020/home/observatoire/marklund/pidoc/NewDataset/ #PHAT+PHAST/
 version       : CED
 
 filters       :
@@ -23,7 +23,7 @@ subresolution : 300
 cmdresolution : 64
 use_extinction: True
 make_predict  : True
-dataset       : _full
+dataset       : _full #empty for pidoc_1, 2 for pidoc_2, _mini for ft? _slim includes OmeCen now and used in slim_b! pidoc3_with slim for now
 mocca_force   : 0     #force the network to see MOCCA images in each batch
 
 mc_dropouts   : 20  #Integer, if 0 or 1 uses model.predict()

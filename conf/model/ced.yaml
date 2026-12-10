@@ -1,3 +1,0 @@
-#Specify model name, see pidoc/helpers/models.py
-model : network_CED6b #network_CED, network_CED_CMD, network_CED_gated
-

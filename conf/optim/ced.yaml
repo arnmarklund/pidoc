@@ -1,6 +1,6 @@
 # General
 nstart        : 0
-epochs        : 75
+epochs        : 50
 
 # Loss
 wnuc          : 0
@@ -17,10 +17,8 @@ loss_weight:
 
 
 dropout_rate  : 0.1
-lr            : 0.0000025 #6.24999984211172e-06 0.0000125 #0.0001 #TODO: Change back to 0.00001 or 0.0001 #pidoc2full did 1e-4 to epoch 15 and then 5e-5
-lr_patience   : 2       #4 for _slim 2 for _full
-
-#0.0001 for pidoc_2, 0.00005 for pidoc_2c
+lr            : 0.00001
+lr_patience   : 2
 
 # Early stopping
 es_patience   : 5

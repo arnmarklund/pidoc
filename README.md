@@ -1,6 +1,6 @@
 # π-DOC: Predicting Images for the Dynamics Of globular Clusters
 
-This repository implements the procedure for training the neural networks models described in [this paper](https://arnmarklund.github.io).
+This repository implements the procedure for training the neural networks models described in [this paper](https://arnmarklund.github.io/pidoc.pdf).
 
 
 ![Schematic overview of π-DOC](docs/Architecture.png)

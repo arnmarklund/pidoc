@@ -1,6 +1,6 @@
     
 pca_dims : 128
-feature_layer : 'concatenate_26'
+feature_layer : 'flatten_1'
 percentile : 90
 path : 'ood/'
 batch_size    : 64

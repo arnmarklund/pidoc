@@ -11,7 +11,6 @@ from pandas import DataFrame
 from astropy.table import Table
 from astropy.visualization import simple_norm
 import astropy
-print(astropy.__version__)
 
 from scipy.ndimage import gaussian_filter
 
@@ -25,7 +24,8 @@ from matplotlib.colors import LogNorm
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 import matplotlib.gridspec as gridspec
 from matplotlib.patches import Ellipse
-plt.style.use("/home2020/home/observatoire/marklund/pidoc/piDOC/pidoc/helpers/aas_style.mplstyle")
+
+#plt.style.use(os.path.join(os.getcwd(),"aas_style.mplstyle"))
 
 from inspect import signature, isclass
 from tabulate import tabulate
@@ -36,7 +36,7 @@ from . import utils
 from . import eval as pidoc_eval
 from . import generator as gen
 from .constants import *
-
+from .models import UnitNormalization, SplitCosSin
 
 def load_model(cfg):
 
@@ -44,7 +44,7 @@ def load_model(cfg):
     strategy = tf.distribute.MirroredStrategy()
     ngpus = strategy.num_replicas_in_sync
     print("Number of devices: {}".format(ngpus))
-    custom_objects = {}
+    custom_objects = {'UnitNormalization': UnitNormalization}
 
     with strategy.scope():
             
@@ -126,8 +126,8 @@ def make_predictions(cfg, make_list = True, make_figs = True, **kwargs):
         cov_inv     = np.load(os.path.join(savepath, 'ood_cov_inv.npy'))
         tau_ood     = np.load(os.path.join(savepath, 'ood_threshold.npy'))
 
-        print(mean, cov_inv,)
-        print('tau',tau_ood)
+        #print(mean, cov_inv,)
+        #print('tau',tau_ood)
 
     else:
         run_ood     = False
@@ -968,14 +968,14 @@ def make_real_predictions(cfg, **kwargs):
             predictions[k]   = np.concatenate(predictions[k], axis=0)
             uncertainties[k] = np.concatenate(uncertainties[k], axis=0)
 
-            print(k, predictions[k].shape, uncertainties[k].shape)
+            #print(k, predictions[k].shape, uncertainties[k].shape)
 
     print('Prediction computation time per map : {:.3f} s'.format((time.time()-start_prediction)/Nimgs)+'\n')
     print('***********  end pi-DOC predictions  ***************')
     print('****************************************************\n')
 
     #Un-standardise inputs
-    print('Flux shape', inputs[0].shape, real_data.mags_stds.shape)    
+    #print('Flux shape', inputs[0].shape, real_data.mags_stds.shape)    
 
     Mags    = inputs[0] + real_data.mags_stds[0] #* real_data.mags_stds[1] WARNING
     
@@ -1098,7 +1098,7 @@ def make_real_predictions(cfg, **kwargs):
             m_F814W = mags_tot[:,F814Wid]
             s_F814W = total_mag_uncert[:,F814Wid]
 
-    out = cfg.dset.GC_out_dir
+    out = os.path.join(cfg.out_dir, cfg.out_mod, cfg_dset.GC_out_dir)
     os.makedirs(out, exist_ok = True)
     
     #GC_predictions
@@ -1246,7 +1246,7 @@ def display_mosaic_prediction(
     else:
         start_maps = np.random.choice(range(0, maps_tot), n)
 
-    print('Start-maps:', start_maps)
+    print('Mosaic indices:', start_maps)
     fig,ax  =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 12))
         
     fig2,ax2  =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 12))
@@ -1861,7 +1861,7 @@ def display_mosaic_prediction_rgb(
     #select randomly 4 maps for which you will plot the predictions
     n = 4
     maps_tot=np.shape(M_testset)[0]
-    print(M_testset.shape, maps_tot)
+    #print(M_testset.shape, maps_tot)
     if maps_tot == n:
         start_maps = np.arange(n)
     else:
@@ -1869,7 +1869,7 @@ def display_mosaic_prediction_rgb(
     
     assert L_testset.shape[-1] == 3
 
-    print('Shape', L_testset.shape, B_testset.shape)
+    #print('Shape', L_testset.shape, B_testset.shape)
 
 
     RGB_inpt = 10**(-0.4*L_testset.copy())
@@ -1877,29 +1877,27 @@ def display_mosaic_prediction_rgb(
     RGB_pred = 10**(-0.4*prediction_B[start_maps].copy())
 
 
-    print('Start-maps:', start_maps)
+    print('RGB Mosaic indices:', start_maps)
     fig,ax  =  plt.subplots(nrows = 5, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 20))
 
     map_label = ['a','b','c','d']
     
     for j in range(n):
 
-        #L_test = L_testset[start_maps[j]]
-        #B_test = B_testset[start_maps[j]]
         M_test = M_testset[start_maps[j]]
 
         L_test = RGB_inpt[j]
         L_test = apply_rgb_scaler(L_test, scaler1)
-        print(f'Predicted: {np.min(L_test):.3e}, {np.mean(L_test):.3e}, {np.max(L_test):.3e}')
+        #print(f'Predicted: {np.min(L_test):.3e}, {np.mean(L_test):.3e}, {np.max(L_test):.3e}')
         
         B_test_rgb = RGB_test[j]
         B_test_rgb = apply_rgb_scaler(B_test_rgb, scaler2)
         B_test = B_testset[start_maps[j]]
-        print(f'Predicted: {np.min(B_test_rgb):.3e}, {np.mean(B_test_rgb):.3e}, {np.max(B_test_rgb):.3e}')
+        #print(f'Predicted: {np.min(B_test_rgb):.3e}, {np.mean(B_test_rgb):.3e}, {np.max(B_test_rgb):.3e}')
 
         B_pred = RGB_pred[j]
         B_pred = apply_rgb_scaler(B_pred, scaler2)
-        print(f'Predicted: {np.min(B_pred):.3e}, {np.mean(B_pred):.3e}, {np.max(B_pred):.3e}')
+        #print(f'Predicted: {np.min(B_pred):.3e}, {np.mean(B_pred):.3e}, {np.max(B_pred):.3e}')
 
         a_test = age_testset[start_maps[j]]
         d_test = dis_testset[start_maps[j]]
@@ -1946,10 +1944,19 @@ def display_mosaic_prediction_rgb(
 
 
         if OOD is not None:
-            if OOD[start_maps[j]]:
-                ax[0,j].text(5,5,'OOD',title_font, ha='right')
-                #ax[2,j].text(5,5,'OOD',title_font, ha='right')                
-                #                                                 
+            if isinstance(OOD, list):
+                ooder = OOD[j]
+            else:
+                ooder = OOD[start_maps[j]]
+            if ooder:
+                if isinstance(ooder, bool):
+                    ax[1,j].text(5,5,'OOD',title_font, ha='right')
+                    ax[2,j].text(5,5,'OOD',title_font, ha='right')                                                
+                else:
+                    #percentile = 100 * np.mean(myGCs['Mahalanobis'] <= OOD[start_maps[j]])
+                    ax[1,j].text(5,5,f'{ooder:.0f}th',title_font, ha='right')
+                    #ax[2,j].text(5,5,f'{percentile:.0f}th percentile',title_font, ha='right')                                                
+                                 
         t = ax[0,j].text(-5.5,-5.5,'({})'.format(map_label[j]),map_label_font)
         #t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))                
         
@@ -2241,6 +2248,844 @@ def display_mosaic_prediction_rgb(
     
     return fig
 
+def display_real_mosaic_prediction(
+        pathimage,
+        L_testset,
+        Names,
+        prediction_M,
+        prediction_B,
+        prediction_age, 
+        prediction_dis, 
+        prediction_ell,
+        prediction_p_a,
+        uncertainty_M   = None,
+        uncertainty_B   = None,
+        uncertainty_age = None, 
+        uncertainty_dis = None, 
+        uncertainty_ell = None,
+        uncertainty_p_a = None,
+        seed            = 0,
+        vminL           =-6,
+        vmaxL           =-3,
+        vminM           =-1.5,
+        vmaxM           =0.75,
+        filters         = 'F814W',
+        plot_ellipse    = True,
+        start_maps      = [120,  87,  50, 174],
+        **kwargs):
+    '''Displays a mosaic of 4 maps next to each other, the first row being the flux mass (part of input for pi-DOC), the second row is the true mass map and the third row the predicted mass map. True and predicted age/distance are plotted as labels.
+    pathimage: location of the saved figure with the name of "mosaic_predictions_maps.png"
+    L_testset: input flux maps
+    M_testset: true mass maps of the input luminosity maps
+    distanceage_testset: true distances and age of the input luminosity maps
+    prediction_M: mass maps predicted by pi-DOC
+    prediction_distance_age: ange and distances predicted by pi-DOC
+    '''
+    title_font      = kwargs.get('title_font', {'size':'15','color':'white'})
+    distance_font   = kwargs.get('distance_font',{'size':'12','color':'yellow'})
+    age_font        = kwargs.get('age_font',{'size':'12','color':'red'})
+    ell_font        = kwargs.get('ell_font',{'size':'12','color':'gold'})
+    p_a_font        = kwargs.get('p_a_font',{'size':'12','color':'chartreuse'})
+    mass_font       = kwargs.get('mass_font',{'size':'12','color':'white'})
+    map_label_font  = kwargs.get('map_label_font',{'size':'15','color':'white'})
+    
+    label_font      = kwargs.get('label_font',{'size':'15', 'color':'black'})
+
+    if seed:
+        np.random.seed(seed)
+
+    radius          = kwargs.get('radius', False)
+    mass_profile    = kwargs.get('mass_profile', False)
+    do_cum_mass     = kwargs.get('do_cum_mass', True)
+    factor          = kwargs.get('factor', 1.0)
+    OOD             = kwargs.get('OOD', None)    
+
+
+    #select randomly 4 maps for which you will plot the predictions
+    n = 4
+    maps_tot=np.shape(L_testset)[0]
+    if start_maps is None:
+        start_maps = np.random.choice(range(0, maps_tot), n)
+        
+    print('Mosaic indices:', start_maps)
+    fig, ax     =  plt.subplots(nrows = 2, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 8))
+    fig1,ax1    =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 12))
+    fig2,ax2    =  plt.subplots(nrows = 2, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 8))
+
+    if mass_profile:
+        fig3,ax3 = plt.subplots(nrows = 3, ncols = 1, sharex = True, figsize = (4,10))
+        ax3[-1].set_xlabel('r [arcsec]')
+        if do_cum_mass:
+            ax3[0].set_ylabel('log cumulative mass')
+            ax3[1].set_ylabel('log cumulative luminosity')
+            ax3[2].set_ylabel('M/L')
+        else:
+            ax3[0].set_ylabel(r'Mass [$\mathrm{M}_\odot$]')
+            ax3[1].set_ylabel(r'Luminosity [$\mathrm{L}_\odot$]')
+            ax3[2].set_ylabel('M/L')
+
+    map_label = ['a','b','c','d']
+    
+    for j in range(n):
+
+        L_test = L_testset[start_maps[j]]
+        N_test = Names[start_maps[j]] 
+        M_pred = prediction_M[start_maps[j]]
+        B_pred = prediction_B[start_maps[j]]
+        a_pred = prediction_age[start_maps[j]]
+        d_pred = prediction_dis[start_maps[j]]
+        e_pred = prediction_ell[start_maps[j]]
+        p_pred = prediction_p_a[start_maps[j]]
+
+        M_sigma = uncertainty_M[start_maps[j]] if uncertainty_M is not None else None
+        B_sigma = uncertainty_B[start_maps[j]] if uncertainty_B is not None else None
+        a_sigma = uncertainty_age[start_maps[j]] if uncertainty_age is not None else None
+        d_sigma = uncertainty_dis[start_maps[j]] if  uncertainty_dis is not None else None
+        e_sigma = uncertainty_ell[start_maps[j]] if  uncertainty_ell is not None else None
+        p_sigma = uncertainty_p_a[start_maps[j]] if  uncertainty_p_a is not None else None
+
+        #plot the 4 selected luminosity maps
+        im1a = ax[0,j].imshow(L_test,extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL, origin = 'lower')
+        im1b = ax1[0,j].imshow(L_test,extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL, origin = 'lower')
+        im1c = ax2[0,j].imshow(L_test,extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL, origin = 'lower')
+
+        ax[0,0].text(-5,5,'Input mag',title_font, ha='left')
+        ax1[0,0].text(-5,5,'Input mag',title_font, ha='left')
+        ax2[0,0].text(-5,5,'Input mag',title_font, ha='left')
+        
+        ax[0,j].text(5,5,N_test,title_font, ha='right')
+        ax1[0,j].text(5,5,N_test,title_font, ha='right')
+        ax2[0,j].text(5,5,N_test,title_font, ha='right')
+
+        if OOD is not None:
+            if isinstance(OOD, list):
+                ooder = OOD[j]
+            else:
+                ooder = OOD[start_maps[j]]
+            if ooder:
+                if isinstance(ooder, bool):
+                    ax[1,j].text(5,5,'OOD',title_font, ha='right')
+                    ax1[1,j].text(5,5,'OOD',title_font, ha='right')                
+                    ax1[2,j].text(5,5,'OOD',title_font, ha='right')                
+                    ax2[1,j].text(5,5,'OOD',title_font, ha='right')                                               
+                else:                    
+                    ax[1,j].text(5,5,r'$D_M=$'+f'{ooder:.2f}',title_font, ha='right')
+                    ax1[1,j].text(5,5,r'$D_M=$'+f'{ooder:.2f}',title_font, ha='right')
+                    ax2[1,j].text(5,5,r'$D_M=$'+f'{ooder:.2f}',title_font, ha='right')
+                            
+        ax[0,j].text(-5,-5.5,'({})'.format(map_label[j]),map_label_font)
+        ax1[0,j].text(-5,-5.5,'({})'.format(map_label[j]),map_label_font)               
+        ax2[0,j].text(-5,-5.5,'({})'.format(map_label[j]),map_label_font)               
+    
+        #plot the 4 corresponding predicted mass maps from pi-DOC + labels with their predicted distance and age values
+        im3a = ax[1,j].imshow(M_pred,extent = [-6,6,-6,6],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM, origin = 'lower')
+        ax[1,0].text(-5,5,'Predicted mass',title_font, ha='left')
+        
+        im3b = ax1[2,j].imshow(M_pred,extent = [-6,6,-6,6],cmap = 'gist_heat',vmin = vminM,vmax = vmaxM, origin = 'lower')
+        ax1[2,0].text(-5,5,'Predicted mass',title_font, ha='left')
+        
+        if prediction_dis is not None:
+            
+            if d_sigma is not None:
+                dis_string = 'D = {:.1f} ± {:.1f} kpc'.format(d_pred, d_sigma)
+            else:
+                dis_string = 'D = {:.1f} kpc'.format(d_pred)
+
+            t = ax[1,j].text(-5.5,-5.5,dis_string,distance_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+            t = ax1[1,j].text(-5.5,-5.5,dis_string,distance_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        
+        if prediction_age is not None:
+            
+            if a_sigma is not None:
+                age_string = 'A = {:.1f} ± {:.1f} Gyr'.format(a_pred, a_sigma)
+            else:
+                age_string = 'A = {:.1f} Gyr'.format(a_pred)
+            
+            t = ax[1,j].text(5.5,-5.5,age_string,age_font,ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))        
+
+            t = ax1[1,j].text(5.5,-5.5,age_string,age_font,ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))        
+
+        if prediction_ell is not None and prediction_p_a is not None:            
+            
+            angle = np.degrees(p_pred)
+            angle_sigma = np.degrees(p_sigma) if p_sigma is not None else None
+            
+            if plot_ellipse:
+                max_idx     = np.argmax(M_pred)
+                center_of_GC = np.unravel_index(max_idx, M_pred.shape)[::-1]
+                                
+                if mass_profile:
+                    r_half, r_flat, M_flat, M_cums = utils.get_mass_profile(np.power(10,M_pred), center_of_GC)
+                    if do_cum_mass:
+                        mass_r = np.log10(M_cums)
+                        M_half = np.log10(M_cums[-1]*0.5)                        
+                    else:
+                        mass_r = M_flat
+                        M_half = M_flat.sum()*0.5
+
+                    line, = ax3[0].plot(r_flat*0.04, mass_r, label = N_test)
+                    ax3[0].axvline(r_half*0.04, 0, 1, alpha = 0.6, linestyle = ':', c = line.get_color())
+                    if do_cum_mass:
+                        ax3[0].axhline(M_half, 0, 1, alpha = 0.6, linestyle = ':', c = line.get_color())
+                    r_half *= 2
+                    #ax[j].annotate(N_test, xy = (0.05, 0.95), xycoords = 'axes fraction', ha='left')
+                elif radius:
+                    r_half = 2 * get_half_mass_radius(np.power(10,M_pred), center_of_GC)
+                    
+                else:
+                    r_half = None
+                
+                e, xy0, xy1 = input_ellipse(e_pred, p_pred, center_of_GC, npix=M_pred.shape[0], scale = 0.04, radius = r_half, factor = factor)
+
+                ax[1,j].add_patch(e)
+
+                ax[1,j].annotate(
+                    "",                 # text
+                    xy=xy1,                # arrow tip (end point)
+                    xytext=xy0,            # text position (start point)
+                    arrowprops=dict(
+                        arrowstyle="-",
+                        color=p_a_font['color'],                        
+                    ),
+                    ha='center',
+                    va='center'
+                )
+
+                e, xy0, xy1 = input_ellipse(e_pred, p_pred, center_of_GC, npix=M_pred.shape[0], scale = 0.04, radius = r_half, factor = factor)
+                ax1[2,j].add_patch(e)
+
+                ax1[2,j].annotate(
+                    "",                 # text
+                    xy=xy1,                # arrow tip (end point)
+                    xytext=xy0,            # text position (start point)
+                    arrowprops=dict(
+                        arrowstyle="-",
+                        color=p_a_font['color'],                        
+                    ),
+                    ha='center',
+                    va='center'
+                )
+
+
+            if e_sigma is not None:
+                ell_string = 'e = {:.2f} ± {:.2f}'.format(e_pred, e_sigma)
+            else:
+                ell_string = 'e = {:.2f}'.format(e_pred)
+            
+            if p_sigma is not None:
+                p_a_string = r'$\theta$'+' = {:.1f} ± {:.1f} deg'.format(angle+90, angle_sigma)
+            else:
+                p_a_string = r'$\theta$'+' = {:.1f} deg'.format(angle+90)
+            
+            t = ax[1,j].text(-5.5,-4.25, ell_string, ell_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+            t = ax[1,j].text(5.5,-4.25, p_a_string, p_a_font,ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+            
+            t = ax1[2,j].text(-5.5,-5.5, ell_string, ell_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+            t = ax1[2,j].text(5.5,-5.5, p_a_string, p_a_font,ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+
+
+            if M_sigma is not None:
+                mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f} ± {M_sigma:.2f}'
+            else:
+                mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f}'
+
+        t = ax[1,j].text(-5.5,-3, mass_string, mass_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        
+        t = ax1[2,j].text(-5.5,-4.25, mass_string, mass_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        
+        if r_half is not None and prediction_dis is not None: #TODO: Propagate error for half-light radius
+            theta_rad = np.deg2rad((r_half/2*0.04) / 3600.)  # convert arcsec -> radians
+            R_pc = d_pred*1000 * theta_rad
+            t = ax[1,j].text(5.5,-3,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+            
+            t = ax1[2,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+
+        im2b = ax1[1,j].imshow(B_pred,extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL, origin = 'lower')
+        im3c = ax2[1,j].imshow(B_pred,extent = [-6,6,-6,6],cmap = 'bone_r',vmin = vminL,vmax = vmaxL, origin = 'lower')
+        ax2[1,0].text(-5,5,'Predicted Cluster',title_font, ha='left')
+        ax1[1,0].text(-5,5,'Predicted Cluster',title_font, ha='left')
+
+        if prediction_dis is not None:
+            t = ax2[1,j].text(-5.5,-5.5,'D = {:.1f} kpc'.format(d_pred),distance_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        if prediction_age is not None:
+            t = ax2[1,j].text(5.5,-5.5,'A = {:.1f} Gyr'.format(a_pred),age_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        
+        if prediction_dis is not None:            
+            Ltot = utils.m2L(B_pred, d_pred, filters) #TODO: Uncertainty!
+            if B_sigma is not None:
+                lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f} ± {B_sigma:.2f}'
+            else:
+                lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f}'
+
+            t = ax2[1,j].text(-5.5,-3.,lums_string, mass_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+            t = ax1[1,j].text(-5.5,-4.25,lums_string, mass_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+        if prediction_ell is not None and prediction_p_a is not None:              
+
+            angle = np.degrees(p_pred)
+            if plot_ellipse:
+                max_idx     = np.argmax(M_pred)
+                center_of_GC = np.unravel_index(max_idx, M_pred.shape)[::-1]
+                
+
+                if mass_profile and prediction_dis is not None:
+                    r_Lhalf, r_Lflat, L_flat, L_cums = utils.get_mass_profile(Ltot, center_of_GC)
+                    if do_cum_mass:
+                        mass_L = np.log10(L_cums)
+                        L_half = np.log10(L_cums[-1]*0.5)                        
+                    else:
+                        mass_L = L_flat
+                        L_half = L_flat.sum()*0.5
+
+                    ax3[1].plot(r_Lflat*0.04, mass_L, c = line.get_color())
+                    ax3[1].axvline(r_Lhalf*0.04, 0, 1, alpha = 0.6, linestyle = ':', c = line.get_color())
+                    if do_cum_mass:
+                        ax3[1].axhline(L_half, 0, 1, alpha = 0.6, linestyle = ':', c = line.get_color())
+                    r_Lhalf *= 2
+                    
+
+                    ax3[2].plot(r_flat*0.04, M_cums/L_cums, c = line.get_color())
+
+                e, xy0, xy1 = input_ellipse(e_pred, p_pred, center_of_GC, npix=M_pred.shape[0], scale = 0.04, radius = r_Lhalf, factor = factor)
+
+                ax2[1,j].add_patch(e)                
+
+                ax2[1,j].annotate(
+                    "",                 # text
+                    xy=xy1,                # arrow tip (end point)
+                    xytext=xy0,            # text position (start point)
+                    arrowprops=dict(
+                        arrowstyle="-",
+                        color=p_a_font['color'],                        
+                    ),
+                    ha='center',
+                    va='center'
+                )
+
+                e, xy0, xy1 = input_ellipse(e_pred, p_pred, center_of_GC, npix=M_pred.shape[0], scale = 0.04, radius = r_Lhalf, factor = factor)
+                ax1[1,j].add_patch(e)                
+
+                ax1[1,j].annotate(
+                    "",                 # text
+                    xy=xy1,                # arrow tip (end point)
+                    xytext=xy0,            # text position (start point)
+                    arrowprops=dict(
+                        arrowstyle="-",
+                        color=p_a_font['color'],                        
+                    ),
+                    ha='center',
+                    va='center'
+                )
+
+            t = ax2[1,j].text(-5.5,-4.25,'e = {:.2f}'.format(e_pred), ell_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+            t = ax2[1,j].text(5.5,-4.25,r'$\theta$'+' = {:.1f} deg'.format(angle+90), p_a_font,ha='right', )
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+
+        if r_Lhalf is not None and prediction_dis is not None: #TODO: Propagate error for half-light radius
+            theta_rad = np.deg2rad((r_Lhalf/2*0.04) / 3600.)  # convert arcsec -> radians
+            R_pc = d_pred*1000 * theta_rad
+            t = ax2[1,j].text(5.5,-3,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+            t = ax1[1,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+
+        for a in ax.ravel():
+            a.set_xticks([])
+            a.set_yticks([])
+        for a in ax1.ravel():
+            a.set_xticks([])
+            a.set_yticks([])
+        for a in ax2.ravel():
+            a.set_xticks([])
+            a.set_yticks([])
+
+        
+        xl, xr = 1,5
+        ymid = -5
+        xmid = 0.5 * (xl + xr)      
+
+        ax[0,0].annotate(
+            "",                      # no text here
+            xy=(xr, ymid),              # end point
+            xytext=(xl, ymid),          # start point
+            arrowprops=dict(
+                arrowstyle="-",
+                color='white',
+            )
+        )        
+        ax1[0,0].annotate(
+            "",                      # no text here
+            xy=(xr, ymid),              # end point
+            xytext=(xl, ymid),          # start point
+            arrowprops=dict(
+                arrowstyle="-",
+                color='white',
+            )
+        )        
+        ax2[0,0].annotate(
+            "",                      # no text here
+            xy=(xr, ymid),              # end point
+            xytext=(xl, ymid),          # start point
+            arrowprops=dict(
+                arrowstyle="-",
+                color='white',
+            )
+        )        
+
+        # Add centered label slightly above the line
+        ax[0,0].text(
+            xmid,
+            ymid + 0.1,              # small vertical offset
+            '4"',
+            ha='center',
+            va='bottom',
+            color='white'
+        )
+        ax1[0,0].text(
+            xmid,
+            ymid + 0.1,              # small vertical offset
+            '4"',
+            ha='center',
+            va='bottom',
+            color='white'
+        )
+        ax2[0,0].text(
+            xmid,
+            ymid + 0.1,              # small vertical offset
+            '4"',
+            ha='center',
+            va='bottom',
+            color='white'
+        )
+
+    if mass_profile:        
+        ax3[0].grid(zorder=0, alpha = 0.1)
+        ax3[1].grid(zorder=0, alpha = 0.1)
+        ax3[2].grid(zorder=0, alpha = 0.1)
+        ax3[0].legend()
+        fig3.subplots_adjust(hspace = 0.0)
+
+    cbar = colorbar(im1a,f'mag {filters}',fontsize=label_font['size'])
+    cbar.ax.invert_yaxis()
+    colorbar(im3a,r'$log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'])    
+    fig.subplots_adjust(wspace = 0, hspace = 0)
+    #fig.suptitle(f'Top: {filters} flux maps \n Middle: true mass maps, distance and age \n Bottom: predicted mass maps, distance and age',size = label_font['size'])
+    
+    cbar = colorbar(im1b,f'mag {filters}', fontsize=label_font['size'])    
+    cbar.ax.invert_yaxis()
+    cbar = colorbar(im2b,f'mag {filters}', fontsize=label_font['size'])        
+    cbar.ax.invert_yaxis()
+    colorbar(im3b,r'$log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'])    
+    
+    fig1.subplots_adjust(wspace = 0, hspace = 0)
+    
+    cbar = colorbar(im1c,f'mag {filters}', fontsize=label_font['size'])    
+    cbar = colorbar(im3c,f'mag {filters}', fontsize=label_font['size'])
+    cbar.ax.invert_yaxis()
+    fig2.subplots_adjust(wspace = 0, hspace = 0)
+    #fig2.suptitle(f'Top: {filters} magnitude maps \n Middle: true cluster, distance and age \n Bottom: predicted cluster, distance and age',size = label_font['size'])
+
+    #North East
+
+    North = 5,-3.5        
+    ax[0,-1].annotate(
+        "",                                     # no text here
+        xy=North,                               # end point
+        xytext=(North[0], North[1]-1.5),        # start point
+        arrowprops=dict(
+            arrowstyle="-",
+            color='white',
+        )
+    )        
+
+    # Add centered label slightly above the line
+    ax[0,-1].text(
+        North[0],
+        North[-1] + 0.2,              # small vertical offset
+        'N',
+        ha='center',
+        va='center',
+        color='white'
+    )
+    
+    East = North[0]-1.5,North[1]-1.5
+    ax[0,-1].annotate(
+        "",                      # no text here
+        xy=East,              # end point
+        xytext=(North[0], North[1]-1.5),          # start point
+        arrowprops=dict(
+            arrowstyle="-",
+            color='white',
+        )
+    )        
+
+    # Add centered label slightly above the line
+    ax[0,-1].text(
+        East[0]-0.2,
+        East[1],              # small vertical offset
+        'E',
+        ha='center',
+        va='center',
+        color='white'
+    )
+    
+
+    
+    return fig, fig1, fig2, fig3 if mass_profile else None
+
+
+def display_real_mosaic_prediction_rgb(
+        pathimage,
+        L_testset,
+        Names,
+        prediction_M,
+        prediction_B,
+        prediction_age, 
+        prediction_dis, 
+        prediction_ell,
+        prediction_p_a,
+        uncertainty_M   = None,
+        uncertainty_B   = None,
+        uncertainty_age = None, 
+        uncertainty_dis = None, 
+        uncertainty_ell = None,
+        uncertainty_p_a = None,
+        seed            = 0,
+        vminM           =-1.5,
+        vmaxM           =0.75,        
+        plot_ellipse    = True,
+        start_maps      = [120,  87,  50, 174],
+        **kwargs):
+    '''Displays a mosaic of 4 maps next to each other, the first row being the flux mass (part of input for pi-DOC), the second row is the true mass map and the third row the predicted mass map. True and predicted age/distance are plotted as labels.
+    pathimage: location of the saved figure with the name of "mosaic_predictions_maps.png"
+    L_testset: input flux maps
+    M_testset: true mass maps of the input luminosity maps
+    distanceage_testset: true distances and age of the input luminosity maps
+    prediction_M: mass maps predicted by pi-DOC
+    prediction_distance_age: ange and distances predicted by pi-DOC
+    '''
+    title_font      = kwargs.get('title_font', {'size':'15','color':'white'})
+    distance_font   = kwargs.get('distance_font',{'size':'12','color':'yellow'})
+    age_font        = kwargs.get('age_font',{'size':'12','color':'red'})
+    ell_font        = kwargs.get('ell_font',{'size':'12','color':'gold'})
+    p_a_font        = kwargs.get('p_a_font',{'size':'12','color':'chartreuse'})
+    mass_font       = kwargs.get('mass_font',{'size':'12','color':'white'})
+    map_label_font  = kwargs.get('map_label_font',{'size':'15','color':'white'})
+    
+    label_font      = kwargs.get('label_font',{'size':'15', 'color':'black'})
+
+    if seed:
+        np.random.seed(seed)
+
+    radius          = kwargs.get('radius', False)        
+    factor          = kwargs.get('factor', 1.0)
+    OOD             = kwargs.get('OOD', None)  
+    extent          = kwargs.get('extent', [-6,6,-6,6])
+    filters         = kwargs.get('filters', ('F336W', 'F475W', 'F814W'))
+
+    rgb_scaler       = kwargs.get('rgb_scaler', None)  
+    rgb_scaler2      = kwargs.get('rgb_scaler2', None)  
+
+    #select randomly 4 maps for which you will plot the predictions
+    n = 4
+    maps_tot=np.shape(L_testset)[0]
+    if start_maps is None:
+        start_maps = np.random.choice(range(0, maps_tot), n)
+    
+    assert L_testset.shape[-1] == 3
+
+    scaler  = fit_rgb_scaler(-L_testset[start_maps], 30, 99, 2, 1.1) if rgb_scaler is None else rgb_scaler
+    scaler2 = fit_rgb_scaler(-prediction_B[start_maps], 50, 99.9, 2, 1.1) if rgb_scaler2 is None else rgb_scaler2
+
+    print('Mosaic indices:', start_maps)
+    fig,ax    =  plt.subplots(nrows = 3, ncols = n,sharex = 'col', sharey = 'row', figsize = (4*n, 12))    
+
+    map_label = ['a','b','c','d']
+    
+    for j in range(n):
+
+        L_test = L_testset[start_maps[j]]
+        L_test = apply_rgb_scaler(-L_test, scaler) if rgb_scaler is None else apply_rgb_scaler(L_test, scaler)
+
+        N_test = Names[start_maps[j]] 
+        M_pred = prediction_M[start_maps[j]]
+
+        L_pred = prediction_B[start_maps[j]] if rgb_scaler2 is None else -2.5*np.log10(prediction_B[start_maps[j]])
+        B_pred = prediction_B[start_maps[j]]
+        B_pred = apply_rgb_scaler(-B_pred, scaler2) if rgb_scaler2 is None else apply_rgb_scaler(B_pred, scaler2)
+        
+        a_pred = prediction_age[start_maps[j]]
+        d_pred = prediction_dis[start_maps[j]]
+        e_pred = prediction_ell[start_maps[j]]
+        p_pred = prediction_p_a[start_maps[j]]
+
+        M_sigma = uncertainty_M[start_maps[j]] if uncertainty_M is not None else None
+        B_sigma = uncertainty_B[start_maps[j]] if uncertainty_B is not None else None
+        a_sigma = uncertainty_age[start_maps[j]] if uncertainty_age is not None else None
+        d_sigma = uncertainty_dis[start_maps[j]] if  uncertainty_dis is not None else None
+        e_sigma = uncertainty_ell[start_maps[j]] if  uncertainty_ell is not None else None
+        p_sigma = uncertainty_p_a[start_maps[j]] if  uncertainty_p_a is not None else None
+
+
+        #plot the 4 selected luminosity maps        
+        im1a = ax[0,j].imshow(L_test,extent = [-6,6,-6,6], origin = 'lower',rasterized = True)
+
+        ax[0,0].text(-5,5,'Input observation',title_font, ha='left')
+                        
+        ax[0,j].text(5,5,N_test,title_font, ha='right')                
+        
+        if OOD is not None:
+            if isinstance(OOD, list):
+                ooder = OOD[j]
+            else:
+                ooder = OOD[start_maps[j]]
+            if ooder:
+                if isinstance(ooder, bool):
+                    ax[1,j].text(5,5,'OOD',title_font, ha='right')
+                    ax[2,j].text(5,5,'OOD',title_font, ha='right')                                                
+                else:
+                    #percentile = 100 * np.mean(myGCs['Mahalanobis'] <= OOD[start_maps[j]])
+                    ax[1,j].text(5,5,r'$D_M=$'+f'{ooder:.2f}',title_font, ha='right')
+                    #ax[2,j].text(5,5,f'{percentile:.0f}th percentile',title_font, ha='right')                                                
+                
+        ax[0,j].text(-5,-5.5,'({})'.format(map_label[j]),map_label_font)
+                            
+        #plot the 4 corresponding predicted mass maps from pi-DOC + labels with their predicted distance and age values
+        im3a = ax[2,j].imshow(M_pred,extent=extent,cmap = 'gist_heat',vmin = vminM,vmax = vmaxM, origin = 'lower',rasterized = True)
+        ax[2,0].text(-5,5,'Predicted mass map',title_font, ha='left')
+        
+        if prediction_dis is not None:
+            
+            if d_sigma is not None:
+                dis_string = 'D = {:.1f} ± {:.1f} kpc'.format(d_pred, d_sigma)
+            else:
+                dis_string = 'D = {:.1f} kpc'.format(d_pred)
+
+            t = ax[1,j].text(-5.5,-5.5,dis_string,distance_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))                        
+        
+        if prediction_age is not None:
+            
+            if a_sigma is not None:
+                age_string = 'A = {:.1f} ± {:.1f} Gyr'.format(a_pred, a_sigma)
+            else:
+                age_string = 'A = {:.1f} Gyr'.format(a_pred)
+            
+            t = ax[1,j].text(5.5,-5.5,age_string,age_font,ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))            
+
+        if prediction_ell is not None and prediction_p_a is not None:            
+                                                                        
+            if plot_ellipse:
+                max_idx     = np.argmax(M_pred)
+                center_of_GC = (150, 150) #np.unravel_index(max_idx, M_pred.shape)[::-1]
+                                
+                if radius:
+                    r_half = 2*get_half_mass_radius(np.power(10,M_pred), center_of_GC) #diameter
+                else:
+                    r_half = None
+                
+                e, xy0, xy1 = input_ellipse(e_pred, np.deg2rad(p_pred), center_of_GC, npix=M_pred.shape[0], scale = 0.04, radius = r_half, factor = factor)
+
+                ax[2,j].add_patch(e)
+
+                ax[2,j].annotate(
+                    "",                     # text
+                    xy=xy1,                 # arrow tip (end point)
+                    xytext=xy0,             # text position (start point)
+                    arrowprops=dict(
+                        arrowstyle="-",
+                        color=p_a_font['color'],                        
+                    ),
+                    ha='center',
+                    va='center',
+                    zorder = 1
+                )
+
+                
+            if e_sigma is not None:
+                ell_string = 'e = {:.2f} ± {:.2f}'.format(e_pred, e_sigma)
+            else:
+                ell_string = 'e = {:.2f}'.format(e_pred)
+            
+            if p_sigma is not None:
+                p_a_string = r'$\theta$'+' = {:.1f} ± {:.1f} deg'.format(p_pred, p_sigma)
+            else:
+                p_a_string = r'$\theta$'+' = {:.1f} deg'.format(p_pred)
+            
+            t = ax[2,j].text(-5.5,-5.5, ell_string, ell_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+            t = ax[2,j].text(5.5,-5.5, p_a_string, p_a_font,ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))   
+
+            if M_sigma is not None:
+                mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f} ± {M_sigma:.2f}'
+            else:
+                mass_string = rf'$\mathrm{{log}}M/\mathrm{{M}}_\odot$ = {np.log10(np.power(10,M_pred).sum()):.1f}'
+        
+        t = ax[2,j].text(-5.5,-4.25, mass_string, mass_font)
+        t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+        
+        if r_half is not None and prediction_dis is not None: #TODO: Propagate error for half-light radius
+            theta_rad = np.deg2rad((r_half/2*0.04) / 3600.)  # convert arcsec -> radians
+            R_pc = d_pred*1000 * theta_rad
+            
+            t = ax[2,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+
+        im2a = ax[1,j].imshow(B_pred, extent = extent, origin = 'lower',rasterized = True)
+                
+        ax[1,0].text(-5,5,'Predicted GC',title_font, ha='left')
+        
+        if prediction_dis is not None:          
+            Ltot = 0.0
+            for i,f in enumerate(filters):
+                Ltot += utils.m2L(L_pred[...,i], d_pred, f) #TODO: Uncertainty!
+            Ltot /= (i+1)
+            if B_sigma is not None:
+                lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f} ± {B_sigma:.2f}'
+            else:
+                lums_string = rf'$\mathrm{{log}}L/\mathrm{{L}}_\odot$ = {np.log10(Ltot.sum()):.1f}'
+
+            t = ax[1,j].text(-5.5,-4.25,lums_string, mass_font)
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+        if prediction_ell is not None and prediction_p_a is not None:              
+            
+            if plot_ellipse:
+                max_idx     = np.argmax(M_pred)
+                center_of_GC = (150, 150) #np.unravel_index(max_idx, M_pred.shape)[::-1]
+                
+
+                if radius and prediction_dis is not None:
+                    r_Lhalf = 2*get_half_mass_radius(Ltot, center_of_GC) #diameter
+                else:
+                    r_Lhalf = None
+
+                e, xy0, xy1 = input_ellipse(e_pred, np.deg2rad(p_pred), center_of_GC, npix=M_pred.shape[0], scale = 0.04, radius = r_Lhalf, factor = factor)
+                ax[1,j].add_patch(e)                
+
+                ax[1,j].annotate(
+                    "",                     # text
+                    xy=xy1,                 # arrow tip (end point)
+                    xytext=xy0,             # text position (start point)
+                    arrowprops=dict(
+                        arrowstyle="-",
+                        color=p_a_font['color'],                        
+                    ),
+                    ha='center',
+                    va='center', zorder = 1
+                )
+
+
+        if r_Lhalf is not None and prediction_dis is not None: #TODO: Propagate error for half-light radius
+            theta_rad = np.deg2rad((r_Lhalf/2*0.04) / 3600.)  
+            R_pc = d_pred*1000 * theta_rad
+
+            t = ax[1,j].text(5.5,-4.25,rf'$\mathrm{{r}}_{{l,50\%}}$ = {R_pc:.1f} pc', mass_font, ha='right')
+            t.set_bbox(dict(facecolor = 'black', alpha = 0.5,edgecolor = 'none'))
+
+
+        for a in ax.ravel():
+            a.set_xticks([])
+            a.set_yticks([])
+
+
+        xl, xr = 1,5
+        ymid = -5
+        xmid = 0.5 * (xl + xr)      
+
+        ax[0,0].annotate(
+            "",                      # no text here
+            xy=(xr, ymid),              # end point
+            xytext=(xl, ymid),          # start point
+            arrowprops=dict(
+                arrowstyle="-",
+                color='white',
+            )
+        )        
+
+        # Add centered label slightly above the line
+        ax[0,0].text(
+            xmid,
+            ymid + 0.1,              # small vertical offset
+            '4"',
+            ha='center',
+            va='bottom',
+            color='white'
+        )
+        
+        #North East
+
+        North = 5,-3.5        
+        ax[0,-1].annotate(
+            "",                                     # no text here
+            xy=North,                               # end point
+            xytext=(North[0], North[1]-1.5),        # start point
+            arrowprops=dict(
+                arrowstyle="-",
+                color='white',
+            )
+        )        
+
+        # Add centered label slightly above the line
+        ax[0,-1].text(
+            North[0],
+            North[-1] + 0.2,              # small vertical offset
+            'N',
+            ha='center',
+            va='center',
+            color='white'
+        )
+        
+        East = North[0]-1.5,North[1]-1.5
+        ax[0,-1].annotate(
+            "",                      # no text here
+            xy=East,              # end point
+            xytext=(North[0], North[1]-1.5),          # start point
+            arrowprops=dict(
+                arrowstyle="-",
+                color='white',
+            )
+        )        
+
+        # Add centered label slightly above the line
+        ax[0,-1].text(
+            East[0]-0.2,
+            East[1],              # small vertical offset
+            'E',
+            ha='center',
+            va='center',
+            color='white'
+        )
+        
+    colorbar(im3a,r'$\log_{10}(\mathrm{M}/\mathrm{M}_{\odot})$',fontsize=label_font['size'])    
+    fig.subplots_adjust(wspace = 0, hspace = 0)
+    
+    return fig
 
 def analyse_histogram(pathimage, H, xedges, yedges, cmap='viridis', prop = ''):
     """

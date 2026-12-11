@@ -450,3 +450,38 @@ def rotated_ellipse(x, a, b, theta): #Perplexity's implementation
     xct = xc * cos_theta + yc * sin_theta
     yct = -xc * sin_theta + yc * cos_theta
     return ((xct / a) ** 2 + (yct / b) ** 2) - 1
+
+
+def get_half_mass_radius(M, center):
+    total_mass = np.sum(M)
+    half_mass = total_mass / 2    
+    
+    N = M.shape[0]  # assuming square
+    y, x = np.indices((N, N))
+    r = np.sqrt((x - center[0])**2 + (y - center[1])**2)
+
+    r_flat = r.ravel()
+    M_flat = M.ravel()
+
+    # sort pixels by distance from center
+    sort_idx = np.argsort(r_flat)
+    r_sorted = r_flat[sort_idx]
+    M_sorted = M_flat[sort_idx]    
+    cumulative_mass = np.cumsum(M_sorted)
+    
+    get_half_mass_radius.r_flat = r_sorted
+    get_half_mass_radius.M_flat = M_sorted
+    get_half_mass_radius.M_cums = cumulative_mass
+
+    # first radius where cumulative mass >= half_mass
+    r_half_idx = np.searchsorted(cumulative_mass, half_mass)
+    r_half = r_sorted[r_half_idx]
+    
+    return r_half
+
+def get_mass_profile(M, center):
+    rhalf   = get_half_mass_radius(M, center)
+    r_flat  = get_half_mass_radius.r_flat
+    M_flat  = get_half_mass_radius.M_flat
+    M_cums  = get_half_mass_radius.M_cums
+    return rhalf, r_flat, M_flat, M_cums
